@@ -239,7 +239,7 @@ protected:
 
 private:
     static constexpr uint8_t  kIndentSize            = 4;
-    static constexpr uint16_t kMaxArgs               = 32;
+    static constexpr uint16_t kMaxArgs               = OPENTHREAD_CONFIG_MULTI_PAN_ENABLE ? 70 : 32;
     static constexpr uint16_t kMaxLineLength         = OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH;
     static constexpr uint16_t kMaxUserCommandEntries = OPENTHREAD_CONFIG_CLI_MAX_USER_CMD_ENTRIES;
 
