@@ -182,10 +182,10 @@ KeyManager::KeyManager(Instance &aInstance)
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     mPanIdCount    = 0;
-    mPanKeyCount   = 0;
     mPanIdPoolSize = 0;
     mNextPoolIndex = 0;
     ClearAllBytes(mPanIds);
+    ClearAllBytes(mPanKeyGens);
     ClearAllBytes(mPanKeys);
     ClearAllBytes(mPanIdPool);
 #endif
@@ -292,8 +292,15 @@ void KeyManager::SetNetworkKey(const NetworkKey &aNetworkKey)
     Get<Notifier>().Signal(kEventThreadKeySeqCounterChanged);
 
     mKeySequence = 0;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Every PAN key is derived from the network key.
+    DerivePanKeys();
+#endif
     UpdateKeyMaterial();
     ResetFrameCounters();
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    BuildPanIdPool();
+#endif
 
 exit:
     return;
@@ -400,7 +407,7 @@ uint8_t KeyManager::GetNumKeyedPans(void) const
     // Entry 0 of the per-PAN MAC key map is the router's own PAN,
     // so at most `kMaxPans - 1` listed PANs get keys.
 
-    return Min<uint8_t>(Min(mPanIdCount, mPanKeyCount), kMaxPans - 1);
+    return Min<uint8_t>(mPanIdCount, kMaxPans - 1);
 }
 
 int16_t KeyManager::FindKeyedPanIndex(Mac::PanId aPanId) const
@@ -493,6 +500,11 @@ void KeyManager::SetPanIds(const otPanIdList &aPanIds)
         LogWarn("PAN ID list truncated to %u entries", mPanIdCount);
     }
 
+    // A PAN's key generation belongs to the group using it, which is
+    // set again by the registry; start from generation 0.
+    ClearAllBytes(mPanKeyGens);
+    DerivePanKeys();
+
     // Only the per-PAN key map changes. The router's own keys are not
     // set again, since radios reset their frame counter when they are.
     CheckForKeyRotation();
@@ -500,22 +512,72 @@ void KeyManager::SetPanIds(const otPanIdList &aPanIds)
     Get<Mac::Mac>().UpdateMultiPanIds();
 }
 
-void KeyManager::SetPanKeys(const otPanKeyList &aPanKeys)
+Error KeyManager::SetPanKeyGeneration(Mac::PanId aPanId, uint8_t aGen)
 {
-    mPanKeyCount = Min<uint8_t>(aPanKeys.mCount, kMaxPans);
+    Error   error = kErrorNotFound;
+    uint8_t index;
 
-    for (uint8_t i = 0; i < mPanKeyCount; i++)
+    for (index = 0; index < mPanIdCount; index++)
     {
-        memcpy(mPanKeys[i].m8, aPanKeys.mPanKeys[i].m8, NetworkKey::kSize);
+        if (mPanIds[index] == aPanId)
+        {
+            error = kErrorNone;
+            break;
+        }
     }
 
-    CheckForKeyRotation();
-    UpdatePanKeyMaterial();
+    SuccessOrExit(error);
+    VerifyOrExit(mPanKeyGens[index] != aGen);
 
-    // PAN keys are not part of the Dataset, so a dataset apply does
-    // not follow a key change. Rebuild the pool so no stale key is
-    // handed to a joiner.
+    mPanKeyGens[index] = aGen;
+    LogMultiPan("PAN 0x%04x: key generation %u", aPanId, aGen);
+
+    DerivePanKeys();
+    UpdatePanKeyMaterial();
     BuildPanIdPool();
+
+exit:
+    return error;
+}
+
+void KeyManager::GetNetworkKeyAsCryptoKey(Crypto::Key &aKey) const
+{
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    aKey.SetAsKeyRef(mNetworkKeyRef);
+#else
+    aKey.Set(mNetworkKey.m8, NetworkKey::kSize);
+#endif
+}
+
+void KeyManager::DerivePanKey(const Crypto::Key &aNetworkKey, Mac::PanId aPanId, uint8_t aGen, NetworkKey &aPanKey)
+{
+    static const uint8_t kSalt[] = {'M', 'u', 'l', 't', 'i', 'P', 'A', 'N'};
+
+    Crypto::HkdfSha256 hkdf;
+    uint8_t            info[sizeof(uint16_t) + sizeof(uint8_t)];
+
+    BigEndian::WriteUint16(aPanId, info);
+    info[sizeof(uint16_t)] = aGen;
+
+    hkdf.Extract(kSalt, sizeof(kSalt), aNetworkKey);
+    hkdf.Expand(info, sizeof(info), aPanKey.m8, NetworkKey::kSize);
+}
+
+void KeyManager::DerivePanKeys(void)
+{
+    Crypto::Key networkKey;
+
+    GetNetworkKeyAsCryptoKey(networkKey);
+
+    for (uint8_t i = 0; i < mPanIdCount; i++)
+    {
+        DerivePanKey(networkKey, mPanIds[i], mPanKeyGens[i], mPanKeys[i]);
+    }
+
+    for (uint8_t i = mPanIdCount; i < kMaxPans; i++)
+    {
+        mPanKeys[i].Clear();
+    }
 }
 
 bool KeyManager::IsPanIdInList(Mac::PanId aPanId) const
@@ -586,7 +648,7 @@ void KeyManager::BuildPanIdPool(void)
     // never handed to an end device, so they are not part of the pool
     // (a listed PAN equal to the router's own PAN is skipped).
 
-    uint8_t    count    = Min<uint8_t>(Min(mPanIdCount, mPanKeyCount), kMaxPans);
+    uint8_t    count    = mPanIdCount;
     Mac::PanId ownPanId = Get<Mac::Mac>().GetPanId();
 
     mPanIdPoolSize = 0;
@@ -658,9 +720,14 @@ Error KeyManager::GetEndDeviceDatasetPanAndKey(const MeshCoP::Dataset &aDataset,
 
         if (datasetKey != networkKey)
         {
-            // The PAN keys entered by hand are not tied to the network
-            // key, so the PAN key after the change can't be known.
-            LogWarn("Pending Dataset changes the Network Key; PAN 0x%04x keeps its current key", aPanId);
+            // The Pending Dataset changes the network key: the PAN key
+            // in the child's copy is the one derived from the new key,
+            // so the child switches with everyone else.
+            Crypto::Key newKey;
+            int16_t     index = FindKeyedPanIndex(aPanId);
+
+            newKey.Set(datasetKey.m8, NetworkKey::kSize);
+            DerivePanKey(newKey, aPanId, (index >= 0) ? mPanKeyGens[index] : 0, aKey);
         }
     }
 
@@ -671,7 +738,6 @@ exit:
 void KeyManager::RemoveMultiPanTlvs(MeshCoP::Dataset &aDataset)
 {
     aDataset.RemoveTlv(MeshCoP::Tlv::kPanIds);
-    aDataset.RemoveTlv(MeshCoP::Tlv::kPanKeys);
 }
 
 #if OPENTHREAD_FTD
@@ -1032,8 +1098,14 @@ void KeyManager::SetNetworkKeyRef(otNetworkKeyRef aKeyRef)
     Get<Notifier>().Signal(kEventNetworkKeyChanged);
     Get<Notifier>().Signal(kEventThreadKeySeqCounterChanged);
     mKeySequence = 0;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    DerivePanKeys();
+#endif
     UpdateKeyMaterial();
     ResetFrameCounters();
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    BuildPanIdPool();
+#endif
 
 exit:
     return;

@@ -563,18 +563,39 @@ public:
     /**
      * Sets the Multi-PAN PAN ID list (from the Operational Dataset).
      *
-     * Entry `i` of the PAN ID list uses entry `i` of the PAN Key list.
+     * The Network Key of every listed PAN is derived from the network key (see `DerivePanKey()`).
      *
      * @param[in] aPanIds  The PAN ID list.
      */
     void SetPanIds(const otPanIdList &aPanIds);
 
     /**
-     * Sets the Multi-PAN PAN Key list.
+     * Sets the key generation of a listed PAN, and derives its key again if it changed.
      *
-     * @param[in] aPanKeys  The PAN Key list.
+     * The key generation of a PAN is the `groupKeyGen` of the group that uses it (zero by default). Bumping it gives
+     * the PAN a new key.
+     *
+     * @param[in] aPanId  The PAN ID (must be in the PAN ID list).
+     * @param[in] aGen    The key generation.
+     *
+     * @retval kErrorNone      Successfully set the key generation.
+     * @retval kErrorNotFound  @p aPanId is not in the PAN ID list.
      */
-    void SetPanKeys(const otPanKeyList &aPanKeys);
+    Error SetPanKeyGeneration(Mac::PanId aPanId, uint8_t aGen);
+
+    /**
+     * Derives the Network Key of an end-device PAN.
+     *
+     * `PanKey = HKDF-SHA256(salt = "MultiPAN", IKM = network key, info = PAN ID (big-endian) || key generation)`,
+     * truncated to 16 bytes. The key sequence is not part of it: an end device derives its MAC and MLE keys from this
+     * key and the key sequence the standard way. Knowing a PAN key reveals neither the network key nor another PAN key.
+     *
+     * @param[in]  aNetworkKey  The network key (IKM).
+     * @param[in]  aPanId       The PAN ID.
+     * @param[in]  aGen         The key generation of the PAN.
+     * @param[out] aPanKey      The derived PAN key.
+     */
+    static void DerivePanKey(const Crypto::Key &aNetworkKey, Mac::PanId aPanId, uint8_t aGen, NetworkKey &aPanKey);
 
     /**
      * Gets the number of PAN IDs in the Multi-PAN PAN ID list.
@@ -773,6 +794,8 @@ private:
     void    ComputeKeys(const NetworkKey &aNetworkKey, uint32_t aKeySequence, HashKeys &aHashKeys) const;
     uint8_t GetNumKeyedPans(void) const;
     int16_t FindKeyedPanIndex(Mac::PanId aPanId) const;
+    void    DerivePanKeys(void);
+    void    GetNetworkKeyAsCryptoKey(Crypto::Key &aKey) const;
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
@@ -810,11 +833,11 @@ private:
     Mle::KeyMaterial mTemporaryMleKey;
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // Multi-PAN: PAN ID and PAN Key lists from the dataset. Entry `i` of both lists describes one PAN. The router's
-    // own PAN is not part of the lists' key material: it always uses `mNetworkKey`.
+    // Multi-PAN: PAN ID list from the dataset. `mPanKeys[i]` is the key of `mPanIds[i]`, derived from the network
+    // key and `mPanKeyGens[i]` (`DerivePanKeys()`). The router's own PAN always uses `mNetworkKey`.
     uint8_t          mPanIdCount;
-    uint8_t          mPanKeyCount;
     Mac::PanId       mPanIds[kMaxPans];
+    uint8_t          mPanKeyGens[kMaxPans];
     NetworkKey       mPanKeys[kMaxPans];
     Mle::KeyMaterial mPanMleKeys[kMaxPans];
 

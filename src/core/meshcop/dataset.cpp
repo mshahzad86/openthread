@@ -516,9 +516,8 @@ Error Dataset::WriteTlvsFrom(const Dataset::Info &aDatasetInfo)
         SuccessOrExit(error = Write<PanIdsTlv>(aDatasetInfo.Get<kPanIds>()));
     }
 
-    // The PAN Key list (`kPanKeys`) is never written: as a TLV it is
-    // larger than a whole Dataset. PAN keys are given to `KeyManager`
-    // directly (see `SetPanKeys()`).
+    // There is no PAN Key list: the key of each listed PAN is derived
+    // from the network key (`KeyManager`).
 #endif
 
     if (aDatasetInfo.IsPresent<kPskc>())

@@ -123,12 +123,6 @@ const Dataset::ComponentMapper *Dataset::LookupMapper(const char *aName) const
             &Dataset::OutputPanIds,
             &Dataset::ParsePanIds,
         },
-        {
-            "pankeys",
-            &Components::mIsPanKeysPresent,
-            &Dataset::OutputPanKeys,
-            &Dataset::ParsePanKeys,
-        },
 #endif
         {
             "pendingtimestamp",
@@ -381,33 +375,6 @@ void Dataset::OutputPanIds(const otOperationalDataset &aDataset)
     }
 }
 
-/**
- * @cli dataset pankeys (get,set)
- * @code
- * dataset pankeys
- * 00112233445566778899aabbccddeeff
- * 112233445566778899aabbccddeeff00
- * Done
- * @endcode
- * @code
- * dataset pankeys 00112233445566778899aabbccddeeff 112233445566778899aabbccddeeff00
- * Done
- * @endcode
- * @cparam dataset pankeys [@ca{key} ...]
- * Use the optional list of `key` arguments to set the PAN Key list.
- * @par
- * Gets or sets #otOperationalDataset::mPanKeys.
- */
-void Dataset::OutputPanKeys(const otOperationalDataset &aDataset)
-{
-    if (aDataset.mComponents.mIsPanKeysPresent)
-    {
-        for (uint8_t i = 0; i < aDataset.mPanKeys.mCount; i++)
-        {
-            OutputBytesLine(aDataset.mPanKeys.mPanKeys[i].m8);
-        }
-    }
-}
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 void Dataset::OutputPendingTimestamp(const otOperationalDataset &aDataset)
@@ -555,31 +522,6 @@ exit:
     return error;
 }
 
-otError Dataset::ParsePanKeys(Arg *&aArgs, otOperationalDataset &aDataset)
-{
-    // The PAN Key list does not fit in a Dataset, so it is given to
-    // the stack directly (it is not part of the Dataset TLVs and is
-    // not persisted).
-
-    otError      error = OT_ERROR_NONE;
-    otPanKeyList panKeys;
-
-    ClearAllBytes(panKeys);
-
-    while (!aArgs->IsEmpty() && panKeys.mCount < OT_MAX_PAN_KEYS)
-    {
-        SuccessOrExit(error = aArgs->ParseAsHexString(panKeys.mPanKeys[panKeys.mCount].m8));
-        aArgs++;
-        panKeys.mCount++;
-    }
-
-    SuccessOrExit(error = otDatasetSetMultiPanKeys(GetInstancePtr(), &panKeys));
-
-    aDataset.mPanKeys = panKeys;
-
-exit:
-    return error;
-}
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 otError Dataset::ParsePendingTimestamp(Arg *&aArgs, otOperationalDataset &aDataset)
@@ -660,14 +602,6 @@ otError Dataset::ProcessCommand(const ComponentMapper &aMapper, Arg aArgs[])
     }
     else
     {
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        if (aMapper.mParse == &Dataset::ParsePanKeys)
-        {
-            // PAN keys go to the stack directly, not to the dataset buffer.
-            ClearAllBytes(dataset);
-            ExitNow(error = (this->*aMapper.mParse)(aArgs, dataset));
-        }
-#endif
         ClearAllBytes(dataset);
         SuccessOrExit(error = (this->*aMapper.mParse)(aArgs, dataset));
         dataset.mComponents.*aMapper.mIsPresentPtr = true;
@@ -1433,7 +1367,6 @@ otError Dataset::Process(Arg aArgs[])
      * networkkey
      * networkname
      * panid
-     * pankeys
      * pending
      * pendingtimestamp
      * pskc
