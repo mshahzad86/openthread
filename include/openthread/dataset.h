@@ -342,6 +342,7 @@ typedef enum otMeshcopTlvType
     OT_MESHCOP_TLV_JOINERADVERTISEMENT      = 241, ///< meshcop Joiner Advertisement TLV (experimental)
     OT_MESHCOP_TLV_PANIDS                   = 242, ///< meshcop Multi-PAN PAN ID List TLV (experimental)
     OT_MESHCOP_TLV_MULTIPAN_CONFIG          = 244, ///< meshcop Multi-PAN Configuration TLV (experimental)
+    OT_MESHCOP_TLV_MULTIPAN_JOINER_PANID    = 245, ///< meshcop Multi-PAN Joiner PAN ID TLV (experimental)
 } otMeshcopTlvType;
 
 /**

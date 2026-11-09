@@ -77,6 +77,7 @@ public:
         kPanId                   = OT_MESHCOP_TLV_PANID,                    ///< PAN ID TLV
         kPanIds                  = OT_MESHCOP_TLV_PANIDS,                   ///< PAN IDs List TLV
         kMultiPanConfig          = OT_MESHCOP_TLV_MULTIPAN_CONFIG,          ///< Multi-PAN Configuration TLV
+        kMultiPanJoinerPanId     = OT_MESHCOP_TLV_MULTIPAN_JOINER_PANID,    ///< Multi-PAN Joiner PAN ID TLV
         kExtendedPanId           = OT_MESHCOP_TLV_EXTPANID,                 ///< Extended PAN ID TLV
         kNetworkName             = OT_MESHCOP_TLV_NETWORKNAME,              ///< Network Name TLV
         kPskc                    = OT_MESHCOP_TLV_PSKC,                     ///< PSKc TLV
@@ -1214,6 +1215,14 @@ private:
  * Defines Multi-PAN Configuration TLV constants and types.
  */
 typedef SimpleTlvInfo<Tlv::kMultiPanConfig, MultiPanConfigValue> MultiPanConfigTlv;
+
+/**
+ * Defines Multi-PAN Joiner PAN ID TLV constants and types.
+ *
+ * Exchanged between infrastructure nodes only (never sent to a joiner): in Relay RX, the PAN the joiner's frames
+ * arrive on at the Joiner Router; in Relay TX with the KEK, the PAN the Commissioner accepted for the joiner.
+ */
+typedef UintTlvInfo<Tlv::kMultiPanJoinerPanId, uint16_t> MultiPanJoinerPanIdTlv;
 
 } // namespace MeshCoP
 

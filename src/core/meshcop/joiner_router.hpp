@@ -142,6 +142,7 @@ private:
         Ip6::MessageInfo mMessageInfo; // Message info of the message to send.
         TimeMilli        mSendTime;    // Time when the message shall be sent.
         Kek              mKek;         // KEK used by MAC layer to encode this message.
+        uint16_t         mPanId;       // Multi-PAN: PAN whose key the joiner is entrusted with.
     };
 
     void HandleNotifierEvents(Events aEvents);
@@ -158,7 +159,7 @@ private:
     void HandleTimer(void);
 
     void           Start(void);
-    void           DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
+    void           DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek, uint16_t aPanId);
     void           SendDelayedJoinerEntrust(void);
     Error          SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
     Coap::Message *PrepareJoinerEntrustMessage(const JoinerEntrustMetadata &aMetadata);

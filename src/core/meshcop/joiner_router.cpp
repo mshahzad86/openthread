@@ -138,6 +138,22 @@ void JoinerRouter::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &a
     SuccessOrExit(error = Tlv::Append<JoinerIidTlv>(*message, aMessageInfo.GetPeerAddr().GetIid()));
     SuccessOrExit(error = Tlv::Append<JoinerRouterLocatorTlv>(*message, Get<Mle::Mle>().GetRloc16()));
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    {
+        // Tell the Commissioner (which may be another node) the PAN the
+        // joiner's frames arrive on, for its session check.
+        Mac::ExtAddress joinerAddress;
+        Mac::PanId      panId;
+
+        joinerAddress.SetFromIid(aMessageInfo.GetPeerAddr().GetIid());
+
+        if (Get<Mac::Mac>().FindPeerPanId(joinerAddress, panId))
+        {
+            SuccessOrExit(error = Tlv::Append<MultiPanJoinerPanIdTlv>(*message, panId));
+        }
+    }
+#endif
+
     offsetRange.InitFromMessageOffsetToEnd(aMessage);
     SuccessOrExit(
         error = Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
@@ -181,16 +197,52 @@ template <> void JoinerRouter::HandleTmf<kUriRelayTx>(Coap::Msg &aMsg)
 
     if (Tlv::Find<JoinerRouterKekTlv>(aMsg.mMessage, kek) == kErrorNone)
     {
+        Mac::PanId panId = Mac::kPanIdBroadcast;
+
         LogInfo("Received kek");
 
-        DelaySendingJoinerEntrust(messageInfo, kek);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        {
+            // The joiner is entrusted with the key of the PAN the
+            // Commissioner accepted for it, which must be the PAN its
+            // frames arrive on here. This node calculates that PAN's key
+            // itself: the Commissioner never sends a key.
+            Mac::ExtAddress joinerAddress;
+            Mac::PanId      observedPanId;
+            uint16_t        acceptedPanId;
+            bool            observed;
+
+            joinerAddress.SetFromIid(joinerIid);
+            observed = Get<Mac::Mac>().FindPeerPanId(joinerAddress, observedPanId);
+
+            if (Tlv::Find<MultiPanJoinerPanIdTlv>(aMsg.mMessage, acceptedPanId) == kErrorNone)
+            {
+                if (!observed || (observedPanId != acceptedPanId))
+                {
+                    // (The relayed DTLS record was already sent, so
+                    // `error` stays `kErrorNone`: it must not be freed.)
+                    LogWarn("Commissioner accepted PAN 0x%04x but joiner is on 0x%04x; not entrusting",
+                            acceptedPanId, observed ? observedPanId : Mac::kPanIdBroadcast);
+                    ExitNow();
+                }
+
+                panId = acceptedPanId;
+            }
+            else if (observed)
+            {
+                panId = observedPanId;
+            }
+        }
+#endif
+
+        DelaySendingJoinerEntrust(messageInfo, kek, panId);
     }
 
 exit:
     FreeMessageOnError(message, error);
 }
 
-void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek)
+void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek, uint16_t aPanId)
 {
     Error                 error   = kErrorNone;
     Message              *message = Get<MessagePool>().Allocate(Message::kTypeOther);
@@ -202,6 +254,7 @@ void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInf
     metadata.mMessageInfo.SetPeerPort(Tmf::kUdpPort);
     metadata.mSendTime = TimerMilli::GetNow() + kJoinerEntrustTxDelay;
     metadata.mKek      = aKek;
+    metadata.mPanId    = aPanId;
 
     SuccessOrExit(error = metadata.AppendTo(*message));
 
@@ -439,12 +492,8 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(const JoinerEntrustMeta
         // session because that PAN is the joiner's assigned PAN.
 
         KeyManager            &keyManager = Get<KeyManager>();
-        Mac::PanId             panId      = Mac::kPanIdBroadcast;
-        Mac::ExtAddress        joinerAddress;
+        Mac::PanId             panId      = aMetadata.mPanId;
         const PanIdAssignment *assignment;
-
-        joinerAddress.SetFromIid(aMetadata.mMessageInfo.GetPeerAddr().GetIid());
-        IgnoreReturnValue(Get<Mac::Mac>().FindPeerPanId(joinerAddress, panId));
 
         assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), panId);
 

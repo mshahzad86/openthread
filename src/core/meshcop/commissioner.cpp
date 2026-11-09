@@ -750,20 +750,22 @@ Error Commissioner::CheckJoinerPanId(Joiner                &aJoiner,
     Mac::PanId actualPanId;
     bool       found;
 
-    OT_UNUSED_VARIABLE(aRelayRx);
-
     mActiveJoinerPanId = kNoAssignedPanId;
 
     VerifyOrExit(Get<KeyManager>().GetPanIdCount() > 0);
 
-    if (aJoinerRloc == Get<Mle::Mle>().GetRloc16())
+    if (Tlv::Find<MultiPanJoinerPanIdTlv>(aRelayRx, actualPanId) == kErrorNone)
+    {
+        // The Joiner Router (this node or another) reports the PAN.
+        found = true;
+    }
+    else if (aJoinerRloc == Get<Mle::Mle>().GetRloc16())
     {
         // This node is the Joiner Router: its MAC saw the frames.
         found = Get<Mac::Mac>().FindPeerPanId(aJoinerId, actualPanId);
     }
     else
     {
-        // A separate Joiner Router can't tell us the PAN yet.
         found = false;
     }
 
@@ -1480,6 +1482,15 @@ Error Commissioner::SendRelayTransmit(Message &aMessage, const Ip6::MessageInfo 
     if (aMessage.GetSubType() == Message::kSubTypeJoinerFinalizeResponse)
     {
         SuccessOrExit(error = Tlv::Append<JoinerRouterKekTlv>(*message, kek));
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // The PAN accepted for the joiner: the Joiner Router checks it
+        // is the joiner's PAN and calculates that PAN's key itself.
+        if (mActiveJoinerPanId != kNoAssignedPanId)
+        {
+            SuccessOrExit(error = Tlv::Append<MultiPanJoinerPanIdTlv>(*message, mActiveJoinerPanId));
+        }
+#endif
     }
 
     offsetRange.InitFromMessageFullLength(aMessage);
