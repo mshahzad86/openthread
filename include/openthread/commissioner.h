@@ -368,6 +368,27 @@ otError otCommissionerSetSoloGroupBlock(otInstance *aInstance, uint8_t aFirst, u
 void otCommissionerGetSoloGroupBlock(otInstance *aInstance, uint8_t *aFirst, uint8_t *aLast);
 
 /**
+ * Enables or disables standby petitioning (Multi-PAN; enabled by default).
+ *
+ * An infrastructure router (router or Leader) with standby petitioning enabled petitions to become commissioner when
+ * no commissioner has been active for 50 s (plus a random 0-10 s delay). `otCommissionerStop()` disables it on this
+ * node; `otCommissionerStart()` enables it again (and takes over a commissioner that was started by standby).
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aEnabled   TRUE to enable, FALSE to disable.
+ */
+void otCommissionerSetStandbyEnabled(otInstance *aInstance, bool aEnabled);
+
+/**
+ * Indicates whether standby petitioning is enabled (Multi-PAN).
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ *
+ * @returns TRUE if standby petitioning is enabled, FALSE otherwise.
+ */
+bool otCommissionerIsStandbyEnabled(otInstance *aInstance);
+
+/**
  * Gets the Provisioning URL.
  *
  * @param[in]    aInstance       A pointer to an OpenThread instance.

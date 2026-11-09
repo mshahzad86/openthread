@@ -141,6 +141,16 @@ void otCommissionerGetSoloGroupBlock(otInstance *aInstance, uint8_t *aFirst, uin
 {
     AsCoreType(aInstance).Get<MeshCoP::Commissioner>().GetSoloGroupBlock(*aFirst, *aLast);
 }
+
+void otCommissionerSetStandbyEnabled(otInstance *aInstance, bool aEnabled)
+{
+    AsCoreType(aInstance).Get<MeshCoP::Commissioner>().SetStandbyEnabled(aEnabled);
+}
+
+bool otCommissionerIsStandbyEnabled(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().IsStandbyEnabled();
+}
 #endif
 
 otError otCommissionerSetProvisioningUrl(otInstance *aInstance, const char *aProvisioningUrl)

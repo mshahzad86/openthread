@@ -47,6 +47,7 @@
 #include "common/locator.hpp"
 #include "common/log.hpp"
 #include "common/non_copyable.hpp"
+#include "common/notifier.hpp"
 #include "common/timer.hpp"
 #include "mac/mac_types.hpp"
 #include "meshcop/secure_transport.hpp"
@@ -68,6 +69,9 @@ class Commissioner : public InstanceLocator, private NonCopyable
 {
     friend class Tmf::Agent;
     friend class Tmf::SecureAgent;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    friend class ot::Notifier;
+#endif
 
 public:
     /**
@@ -123,7 +127,16 @@ public:
      * @retval kErrorNone     Successfully stopped the Commissioner service.
      * @retval kErrorAlready  Commissioner is already stopped.
      */
-    Error Stop(void) { return Stop(kSendKeepAliveToResign); }
+    Error Stop(void)
+    {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // An operator stop: this node no longer petitions by itself
+        // (other standby commissioners still do).
+        mStandbyEnabled = false;
+        mStandbyTimer.Stop();
+#endif
+        return Stop(kSendKeepAliveToResign);
+    }
 
     /**
      * Returns the Commissioner Id.
@@ -326,6 +339,27 @@ public:
         aFirst = mSoloGroupFirst;
         aLast  = mSoloGroupLast;
     }
+
+    /**
+     * Enables or disables standby petitioning (enabled by default).
+     *
+     * A standby commissioner is an infrastructure router (router or Leader) that watches the Commissioning Data. When
+     * no commissioner has been active for `kKeepAliveTimeout` (50 s), it petitions after a random delay (0-10 s), so
+     * the network gets a commissioner again after the active one dies. Its state comes from the copied group registry;
+     * pending joiners (PSKd) are not carried over and must be added again. Stopping the commissioner explicitly
+     * (`Stop()`) disables standby petitioning on this node.
+     *
+     * @param[in] aEnabled  TRUE to enable, FALSE to disable.
+     */
+    void SetStandbyEnabled(bool aEnabled);
+
+    /**
+     * Indicates whether standby petitioning is enabled.
+     *
+     * @retval TRUE   Standby petitioning is enabled.
+     * @retval FALSE  Standby petitioning is disabled.
+     */
+    bool IsStandbyEnabled(void) const { return mStandbyEnabled; }
 
     /**
      * Indicates whether a PAN ID is reserved by a Joiner entry (assigned at `joiner add` time but
@@ -538,6 +572,15 @@ private:
 
     // Builds the per-PAN Steering Data TLV in `aTlv`; returns its size (0 if none).
     uint8_t BuildMultiPanSteeringTlv(uint8_t *aTlv) const;
+
+    static constexpr uint32_t kStandbyMaxJitter = 10 * 1000; // msec
+
+    void HandleNotifierEvents(Events aEvents);
+    void EvaluateStandby(void);
+    void HandleStandbyTimer(void);
+    bool IsAnyCommissionerActive(void) const;
+
+    using StandbyTimer = TimerMilliIn<Commissioner, &Commissioner::HandleStandbyTimer>;
 #endif
 
     Error   Stop(ResignMode aResignMode);
@@ -640,6 +683,11 @@ private:
     Callback<JoinerCallback>        mJoinerCallback;
     Callback<EnergyReportCallback>  mEnergyReportCallback;
     Callback<PanIdConflictCallback> mPanIdConflictCallback;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    bool         mStandbyEnabled;
+    bool         mStartedByStandby;
+    StandbyTimer mStandbyTimer;
+#endif
 };
 
 DeclareTmfHandler(Commissioner, kUriDatasetChanged);

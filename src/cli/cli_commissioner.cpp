@@ -241,6 +241,29 @@ template <> otError Commissioner::Process<Cmd("soloblock")>(Arg aArgs[])
 exit:
     return error;
 }
+
+/**
+ * @cli commissioner standby
+ * @code
+ * commissioner standby
+ * Enabled
+ * Done
+ * @endcode
+ * @code
+ * commissioner standby disable
+ * Done
+ * @endcode
+ * @cparam commissioner standby [@ca{enable}|@ca{disable}]
+ * @par
+ * Gets or sets standby petitioning: with it enabled (the default), this infrastructure
+ * router petitions to become commissioner when no commissioner has been active for 50 s
+ * (plus a random 0-10 s delay). `commissioner stop` disables it on this node.
+ * @sa otCommissionerSetStandbyEnabled
+ */
+template <> otError Commissioner::Process<Cmd("standby")>(Arg aArgs[])
+{
+    return ProcessEnableDisable(aArgs, otCommissionerIsStandbyEnabled, otCommissionerSetStandbyEnabled);
+}
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 template <> otError Commissioner::Process<Cmd("joiner")>(Arg aArgs[])
@@ -790,7 +813,7 @@ otError Commissioner::Process(Arg aArgs[])
         CmdEntry("mgmtset"),   CmdEntry("panid"),  CmdEntry("provisioningurl"),
         CmdEntry("sessionid"),
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        CmdEntry("soloblock"),
+        CmdEntry("soloblock"), CmdEntry("standby"),
 #endif
         CmdEntry("start"),     CmdEntry("state"),  CmdEntry("stop"),
     };

@@ -54,6 +54,11 @@ Commissioner::Commissioner(Instance &aInstance)
     , mJoinerExpirationTimer(aInstance)
     , mTimer(aInstance)
     , mJoinerSessionTimer(aInstance)
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    , mStandbyEnabled(true)
+    , mStartedByStandby(false)
+    , mStandbyTimer(aInstance)
+#endif
 {
     ClearAllBytes(mJoiners);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
@@ -282,6 +287,24 @@ Error Commissioner::Start(StateCallback aStateCallback, JoinerCallback aJoinerCa
     Error error = kErrorNone;
 
     VerifyOrExit(Get<Mle::Mle>().IsAttached(), error = kErrorInvalidState);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if ((mState != kStateDisabled) && mStartedByStandby)
+    {
+        // Started on its own as a standby commissioner: the app takes
+        // it over (its callbacks from now on).
+        mStateCallback.Set(aStateCallback, aCallbackContext);
+        mJoinerCallback.Set(aJoinerCallback, aCallbackContext);
+        mStartedByStandby = false;
+        mStandbyEnabled   = true;
+        LogInfo("Standby commissioner taken over by the app");
+        ExitNow();
+    }
+
+    mStandbyEnabled = true;
+    mStandbyTimer.Stop();
+#endif
+
     VerifyOrExit(mState == kStateDisabled, error = kErrorAlready);
 
     SuccessOrExit(error = Get<Tmf::SecureAgent>().Open(SendRelayTransmit, this));
@@ -992,6 +1015,68 @@ Error Commissioner::DeleteGroup(uint8_t aGroupId)
     SendCommissionerSet();
 exit:
     return error;
+}
+
+void Commissioner::SetStandbyEnabled(bool aEnabled)
+{
+    mStandbyEnabled = aEnabled;
+    EvaluateStandby();
+}
+
+bool Commissioner::IsAnyCommissionerActive(void) const
+{
+    // An active commissioner's Commissioning Data has a Border Agent
+    // Locator; after it resigns or times out, the Leader keeps only a
+    // new Session ID.
+    uint16_t rloc16;
+
+    return Get<NetworkData::Leader>().FindBorderAgentRloc(rloc16) == kErrorNone;
+}
+
+void Commissioner::HandleNotifierEvents(Events aEvents)
+{
+    if (aEvents.ContainsAny(kEventThreadNetdataChanged | kEventThreadRoleChanged))
+    {
+        EvaluateStandby();
+    }
+}
+
+void Commissioner::EvaluateStandby(void)
+{
+    // Only an infrastructure router (router or Leader on PAN0, with a
+    // Multi-PAN list) is a standby commissioner.
+    bool watch = mStandbyEnabled && (mState == kStateDisabled) && Get<Mle::Mle>().IsRouterOrLeader() &&
+                 (Get<KeyManager>().GetPanIdCount() > 0) && !IsAnyCommissionerActive();
+
+    if (!watch)
+    {
+        mStandbyTimer.Stop();
+    }
+    else if (!mStandbyTimer.IsRunning())
+    {
+        uint32_t delay = Time::SecToMsec(kKeepAliveTimeout) + Random::NonCrypto::GenerateUpToExcluding<uint32_t>(
+                                                                   kStandbyMaxJitter + 1);
+
+        mStandbyTimer.Start(delay);
+        LogInfo("No active commissioner: standby petition in %lu ms unless one appears", ToUlong(delay));
+    }
+}
+
+void Commissioner::HandleStandbyTimer(void)
+{
+    VerifyOrExit(mStandbyEnabled && (mState == kStateDisabled) && Get<Mle::Mle>().IsRouterOrLeader());
+    VerifyOrExit(!IsAnyCommissionerActive());
+
+    LogNote("No commissioner for %lu s: standby commissioner petitions", ToUlong(kKeepAliveTimeout));
+
+    if (Start(nullptr, nullptr, nullptr) == kErrorNone)
+    {
+        mStartedByStandby = true;
+    }
+
+exit:
+    // A rejected petition leaves us disabled: keep watching.
+    EvaluateStandby();
 }
 
 Error Commissioner::SetSoloGroupBlock(uint8_t aFirst, uint8_t aLast)

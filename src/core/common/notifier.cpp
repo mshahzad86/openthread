@@ -125,6 +125,9 @@ void Notifier::EmitEvents(void)
     Get<ChildSupervisor>().HandleNotifierEvents(events);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     Get<MultiPan::Registry>().HandleNotifierEvents(events);
+#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+    Get<MeshCoP::Commissioner>().HandleNotifierEvents(events);
+#endif
 #endif
 #if OPENTHREAD_CONFIG_DATASET_UPDATER_ENABLE || OPENTHREAD_CONFIG_CHANNEL_MANAGER_ENABLE
     Get<MeshCoP::DatasetUpdater>().HandleNotifierEvents(events);
