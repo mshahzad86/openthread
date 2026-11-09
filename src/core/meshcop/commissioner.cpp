@@ -59,6 +59,7 @@ Commissioner::Commissioner(Instance &aInstance)
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     ClearAllBytes(mGroupRegistry);
     mAddSequenceCounter = 0;
+    mActiveJoinerPanId  = kNoAssignedPanId;
 #endif
 
     mCommissionerAloc.InitAsThreadOriginMeshLocal();
@@ -721,6 +722,59 @@ void Commissioner::ForceDetachIfAttached(Joiner &aJoiner)
     aJoiner.mLastChildExtAddress.Clear();
 }
 
+Error Commissioner::CheckJoinerPanId(Joiner                &aJoiner,
+                                     const Mac::ExtAddress &aJoinerId,
+                                     uint16_t               aJoinerRloc,
+                                     const Coap::Message   &aRelayRx)
+{
+    // Determines the PAN the joiner's frames actually arrive on (C2),
+    // and only accepts the session if it is the joiner's assigned PAN.
+    // Without a Multi-PAN list there is nothing to check (stock).
+
+    Error      error = kErrorNone;
+    Mac::PanId actualPanId;
+    bool       found;
+
+    OT_UNUSED_VARIABLE(aRelayRx);
+
+    mActiveJoinerPanId = kNoAssignedPanId;
+
+    VerifyOrExit(Get<KeyManager>().GetPanIdCount() > 0);
+
+    if (aJoinerRloc == Get<Mle::Mle>().GetRloc16())
+    {
+        // This node is the Joiner Router: its MAC saw the frames.
+        found = Get<Mac::Mac>().FindPeerPanId(aJoinerId, actualPanId);
+    }
+    else
+    {
+        // A separate Joiner Router can't tell us the PAN yet.
+        found = false;
+    }
+
+    if (!found || !Get<KeyManager>().IsEndDevicePan(actualPanId))
+    {
+        LogWarn("Joiner's PAN is unknown or not an end-device PAN; dropping session");
+        ExitNow(error = kErrorSecurity);
+    }
+
+    if ((aJoiner.mAssignedPanId != kNoAssignedPanId) && (actualPanId != aJoiner.mAssignedPanId))
+    {
+        // Drop this attempt. Making this joiner the expected one means its retry will be
+        // advertised the right PAN.
+        aJoiner.mAddSequence = ++mAddSequenceCounter;
+        LogMultiPan("PAN mismatch: joiner is assigned 0x%04x but is on 0x%04x; dropping session",
+                    aJoiner.mAssignedPanId, actualPanId);
+        ExitNow(error = kErrorSecurity);
+    }
+
+    mActiveJoinerPanId = actualPanId;
+    LogMultiPan("Joiner session on PAN 0x%04x (assigned 0x%04x)", actualPanId, aJoiner.mAssignedPanId);
+
+exit:
+    return error;
+}
+
 Commissioner::GroupMembership *Commissioner::FindGroupMembership(const Mac::ExtAddress &aEui64)
 {
     GroupMembership *rval = nullptr;
@@ -1278,31 +1332,10 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
         VerifyOrExit(joiner != nullptr);
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        if (joiner->mAssignedPanId != kNoAssignedPanId)
-        {
-            // The joiner keeps the PAN it learned from the Discovery Response, which the Joiner
-            // Router had to pick before it could tell who was asking. Make sure it was this
-            // joiner's PAN; otherwise commissioning would hand it a PAN other than the one it is
-            // actually on (and not the one it was meant for).
-            uint16_t advertisedPanId = kNoAssignedPanId;
-
-            if (!Get<JoinerRouter>().PeekPendingPanId(advertisedPanId))
-            {
-                // No Discovery context (e.g. the joiner skipped discovery): this joiner is it.
-                joiner->mAddSequence = ++mAddSequenceCounter;
-                IgnoreError(Get<JoinerRouter>().SelectPanIdForDiscovery());
-            }
-
-            if (!Get<JoinerRouter>().PeekPendingPanId(advertisedPanId) || (advertisedPanId != joiner->mAssignedPanId))
-            {
-                // Drop this attempt. Making this joiner the expected one means its retry will be
-                // advertised the right PAN.
-                joiner->mAddSequence = ++mAddSequenceCounter;
-                LogMultiPan("PAN mismatch: joiner expects 0x%04x but 0x%04x was advertised; dropping session",
-                            joiner->mAssignedPanId, advertisedPanId);
-                ExitNow();
-            }
-        }
+        // The joiner keeps the PAN it learned from the Discovery Response and is entrusted with
+        // the key of the PAN it is actually on. Only start a session if that PAN is the one
+        // assigned to this joiner.
+        SuccessOrExit(error = CheckJoinerPanId(*joiner, receivedId, joinerRloc, aMsg.mMessage));
 #endif
 
         Get<Tmf::SecureAgent>().SetPsk(joiner->mPskd);

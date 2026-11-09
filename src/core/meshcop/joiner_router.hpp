@@ -161,7 +161,7 @@ private:
     void           DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
     void           SendDelayedJoinerEntrust(void);
     Error          SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
-    Coap::Message *PrepareJoinerEntrustMessage(void);
+    Coap::Message *PrepareJoinerEntrustMessage(const JoinerEntrustMetadata &aMetadata);
 
     using JoinerRouterTimer = TimerMilliIn<JoinerRouter, &JoinerRouter::HandleTimer>;
     using JoinerSocket      = Ip6::Udp::SocketIn<JoinerRouter, &JoinerRouter::HandleUdpReceive>;

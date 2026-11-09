@@ -254,7 +254,7 @@ Error JoinerRouter::SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata)
 
     IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleJoinerEntrustResponse, this));
 
-    message = PrepareJoinerEntrustMessage();
+    message = PrepareJoinerEntrustMessage(aMetadata);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     Get<KeyManager>().SetKek(aMetadata.mKek);
@@ -408,7 +408,7 @@ exit:
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
-Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
+Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(const JoinerEntrustMetadata &aMetadata)
 {
     static const Tlv::Type kTlvTypes[] = {
         Tlv::kNetworkKey,      Tlv::kMeshLocalPrefix, Tlv::kExtendedPanId, Tlv::kNetworkName,
@@ -426,16 +426,25 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
 
     SuccessOrExit(error = Get<ActiveDatasetManager>().Read(dataset));
 
+#if !OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    OT_UNUSED_VARIABLE(aMetadata);
+#endif
+
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     {
         // Multi-PAN: entrust the joiner with the Network Key of the PAN
-        // it was told in the Discovery Response. This only reads the
-        // pending PAN, so an aborted and retried entrust neither
-        // consumes nor leaks it.
+        // its frames actually arrive on (the one it learned from the
+        // Discovery Response), never a shared "pending" PAN that may
+        // belong to another joiner. The Commissioner only started the
+        // session because that PAN is the joiner's assigned PAN.
 
         KeyManager            &keyManager = Get<KeyManager>();
-        uint16_t               panId      = GetOrAllocateNextPanId();
+        Mac::PanId             panId      = Mac::kPanIdBroadcast;
+        Mac::ExtAddress        joinerAddress;
         const PanIdAssignment *assignment;
+
+        joinerAddress.SetFromIid(aMetadata.mMessageInfo.GetPeerAddr().GetIid());
+        IgnoreReturnValue(Get<Mac::Mac>().FindPeerPanId(joinerAddress, panId));
 
         assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), panId);
 

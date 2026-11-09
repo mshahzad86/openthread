@@ -570,6 +570,12 @@ private:
     // unchanged). Force-detaches `aJoiner` if it was already assigned a *different* PAN.
     Error ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &aEui64);
 
+    // Checks that the PAN the joiner is actually on is its assigned PAN, and records it.
+    Error CheckJoinerPanId(Joiner                &aJoiner,
+                           const Mac::ExtAddress &aJoinerId,
+                           uint16_t               aJoinerRloc,
+                           const Coap::Message   &aRelayRx);
+
     // Evicts `aJoiner`'s last-known attached child (if any) from the child table so it
     // rediscovers and reattaches on its own. Pure eviction - see design doc §10.4 for the
     // dataset-propagation dependency this does not itself resolve.
@@ -618,6 +624,7 @@ private:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     GroupMembership mGroupRegistry[kMaxGroupEntries];
     uint32_t        mAddSequenceCounter;
+    uint16_t        mActiveJoinerPanId; // PAN the active joiner's frames arrive on.
 #endif
     Joiner                         *mActiveJoiner;
     Ip6::InterfaceIdentifier        mJoinerIid;
