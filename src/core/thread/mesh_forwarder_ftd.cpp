@@ -537,6 +537,14 @@ void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
 
     UpdateEidRlocCacheAndStaleChild(aRxInfo);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if (FilterMultiPanMeshFrame(aRxInfo) != kErrorNone)
+    {
+        LogMultiPan("Dropped a Mesh Header frame from an end device on PAN 0x%04x", aRxInfo.mLinkInfo.mPanId);
+        ExitNow(error = kErrorDrop);
+    }
+#endif
+
     if (Get<Mle::Mle>().HasRloc16(aRxInfo.GetDstAddr().GetShort()) ||
         Get<ChildTable>().HasMinimalChild(aRxInfo.GetDstAddr().GetShort()))
     {

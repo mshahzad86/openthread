@@ -458,7 +458,13 @@ private:
                                  uint16_t                aSrcRloc16,
                                  Message::Priority       aPriority);
     Error HandleDatagram(Message &aMessage, const Mac::Address &aMacSource);
-    void  ClearReassemblyList(void);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    bool        IsMultiPanEndDevicePan(Mac::PanId aPanId) const;
+    Error       FilterMultiPanDatagram(const Message &aMessage) const;
+    Error       FilterMultiPanMeshFrame(const RxInfo &aRxInfo) const;
+    static bool IsTmfUriDeniedForEndDevice(const uint8_t *aCoap, uint16_t aLength);
+#endif
+    void ClearReassemblyList(void);
     Error RemoveUnsecureReassemblyMessage(EvictReason aEvictReason);
     void  HandleDiscoverComplete(void);
 

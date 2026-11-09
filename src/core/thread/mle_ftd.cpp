@@ -2885,14 +2885,18 @@ Error Mle::SendChildIdResponse(Child &aChild)
 
         case Tlv::kActiveDataset:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-            SuccessOrExit(error = AppendMultiPanActiveDatasetTlv(*message, aChild));
+            SuccessOrExit(error = AppendMultiPanDatasetTlv(*message, &aChild, MeshCoP::Dataset::kActive));
 #else
             SuccessOrExit(error = message->AppendActiveDatasetTlv());
 #endif
             break;
 
         case Tlv::kPendingDataset:
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+            SuccessOrExit(error = AppendMultiPanDatasetTlv(*message, &aChild, MeshCoP::Dataset::kPending));
+#else
             SuccessOrExit(error = message->AppendPendingDatasetTlv());
+#endif
             break;
 
         case Tlv::kSupervisionInterval:
@@ -2940,61 +2944,86 @@ exit:
 }
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-Error Mle::AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild)
+Error Mle::AppendMultiPanDatasetTlv(TxMessage &aMessage, const Child *aChild, MeshCoP::Dataset::Type aDatasetType)
 {
-    // Appends the Active Dataset with the PAN ID and Network Key of
-    // the PAN assigned to `aChild` (Multi-PAN).
+    // Appends the Active or Pending Dataset for `aChild` (Multi-PAN).
+    //
+    // A peer on PAN0 (an infrastructure router, or no child at all)
+    // gets the normal dataset. A child on an end-device PAN gets its
+    // per-PAN copy: the PAN ID and Network Key are those of its PAN,
+    // and the Multi-PAN TLVs are removed, so it never learns PAN0, the
+    // PAN0 Network Key or that it is on a Multi-PAN network. The
+    // timestamps are removed from the dataset as usual: the child is
+    // told the real ones in their own MLE TLVs, so they stay
+    // consistent with what it is given here.
 
-    Error                  error      = kErrorNone;
-    KeyManager            &keyManager = Get<KeyManager>();
-    const PanIdAssignment *assignment;
-    uint16_t               pendingPanId;
-    MeshCoP::Dataset       dataset;
-    NetworkKey             networkKey;
+    Error            error  = kErrorNone;
+    Mac::PanId       ownPan = Get<Mac::Mac>().GetPanId();
+    Mac::PanId       childPan;
+    Tlv::Type        tlvType;
+    MeshCoP::Dataset dataset;
+    NetworkKey       networkKey;
 
-    if (aChild.GetPanIdOr(Get<Mac::Mac>().GetPanId()) == Get<Mac::Mac>().GetPanId())
+    if ((aChild == nullptr) || (aChild->GetPanIdOr(ownPan) == ownPan))
     {
-        // A child on PAN0 holds the network key already (it secured its
-        // Child ID Request with it): an infrastructure router. It gets
-        // the normal Active Dataset.
-        LogMultiPan("ChildIdResponse: PAN0 (infrastructure) child, normal Active Dataset");
-        ExitNow(error = aMessage.AppendActiveDatasetTlv());
+        // A child on PAN0 already holds the network key (it secured its
+        // MLE messages with it): an infrastructure router.
+        ExitNow(error = (aDatasetType == MeshCoP::Dataset::kActive) ? aMessage.AppendActiveDatasetTlv()
+                                                                     : aMessage.AppendPendingDatasetTlv());
     }
 
-    // The PAN the child attached with (taken from its Parent Request
-    // frame) is the one it learned from the Discovery Response, so it
-    // is authoritative.
-    assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), aChild.GetPanId());
+    childPan = aChild->GetPanId();
 
-    if (Get<MeshCoP::JoinerRouter>().LookupPendingPanId(pendingPanId))
+    if (aDatasetType == MeshCoP::Dataset::kActive)
     {
-        LogMultiPan("ChildIdResponse: child PAN 0x%04x pending PAN 0x%04x (consumed)", aChild.GetPanId(), pendingPanId);
-    }
+        tlvType = Tlv::kActiveDataset;
 
-    if (assignment == nullptr)
-    {
-        // Fail closed: never fall back to another PAN, and never to the
-        // router's own Active Dataset (PAN0 and its Network Key).
-        LogWarn("ChildIdResponse: PAN 0x%04x of child has no key, not sending a dataset", aChild.GetPanId());
-        ExitNow(error = kErrorNotFound);
-    }
-
-    if (Get<MeshCoP::ActiveDatasetManager>().Read(dataset) != kErrorNone)
-    {
         // No dataset, no TLV (treated as success, like `AppendActiveDatasetTlv()`).
+        VerifyOrExit(Get<MeshCoP::ActiveDatasetManager>().Read(dataset) == kErrorNone);
+    }
+    else
+    {
+        tlvType = Tlv::kPendingDataset;
+        VerifyOrExit(Get<MeshCoP::PendingDatasetManager>().Read(dataset) == kErrorNone);
+    }
+
+    // Fail closed: a PAN without a key gets no dataset at all, never
+    // the router's own one (PAN0 and its Network Key).
+    error = Get<KeyManager>().GetEndDeviceDatasetPanAndKey(dataset, aDatasetType, childPan, networkKey);
+
+    if (error != kErrorNone)
+    {
+        LogWarn("No %s Dataset for child on PAN 0x%04x: %s",
+                (aDatasetType == MeshCoP::Dataset::kActive) ? "Active" : "Pending", aChild->GetPanId(),
+                ErrorToString(error));
         ExitNow();
     }
 
-    memcpy(networkKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
-    SuccessOrExit(error = dataset.Write<MeshCoP::PanIdTlv>(assignment->mPanId));
+    SuccessOrExit(error = dataset.Write<MeshCoP::PanIdTlv>(childPan));
     SuccessOrExit(error = dataset.Write<MeshCoP::NetworkKeyTlv>(networkKey));
-    LogMultiPan("Assigned PAN 0x%04x for child", assignment->mPanId);
+    KeyManager::RemoveMultiPanTlvs(dataset);
+    dataset.RemoveTimestamp(aDatasetType);
 
-    dataset.RemoveTimestamp(MeshCoP::Dataset::kActive);
-    error = Tlv::AppendTlv(aMessage, Tlv::kActiveDataset, dataset.GetBytes(), dataset.GetLength());
+    LogMultiPan("%s Dataset for child on PAN 0x%04x (per-PAN copy, PAN 0x%04x)",
+                (aDatasetType == MeshCoP::Dataset::kActive) ? "Active" : "Pending", aChild->GetPanId(), childPan);
+
+    error = Tlv::AppendTlv(aMessage, tlvType, dataset.GetBytes(), dataset.GetLength());
 
 exit:
     return error;
+}
+
+const Child *Mle::FindMultiPanChild(const Ip6::Address &aDestination) const
+{
+    const Child    *child = nullptr;
+    Mac::ExtAddress extAddress;
+
+    VerifyOrExit(!aDestination.IsMulticast());
+    extAddress.SetFromIid(aDestination.GetIid());
+    child = mChildTable.FindChild(extAddress, Child::kInStateAnyExceptInvalid);
+
+exit:
+    return child;
 }
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
@@ -3206,11 +3235,22 @@ void Mle::SendDataResponse(const Ip6::Address &aDestination, const TlvList &aTlv
             break;
 
         case Tlv::kActiveDataset:
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+            // A child on an end-device PAN gets its per-PAN copy.
+            SuccessOrExit(error = AppendMultiPanDatasetTlv(*message, FindMultiPanChild(aDestination),
+                                                           MeshCoP::Dataset::kActive));
+#else
             SuccessOrExit(error = message->AppendActiveDatasetTlv());
+#endif
             break;
 
         case Tlv::kPendingDataset:
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+            SuccessOrExit(error = AppendMultiPanDatasetTlv(*message, FindMultiPanChild(aDestination),
+                                                           MeshCoP::Dataset::kPending));
+#else
             SuccessOrExit(error = message->AppendPendingDatasetTlv());
+#endif
             break;
 
         case Tlv::kRoute:

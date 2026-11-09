@@ -2406,7 +2406,8 @@ private:
     void     SendParentResponse(const ParentResponseInfo &aInfo);
     Error    SendChildIdResponse(Child &aChild);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    Error AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild);
+    Error        AppendMultiPanDatasetTlv(TxMessage &aMessage, const Child *aChild, MeshCoP::Dataset::Type aDatasetType);
+    const Child *FindMultiPanChild(const Ip6::Address &aDestination) const;
 #endif
     Error SendChildUpdateRequestToChild(Child &aChild);
     void  SendChildUpdateResponseToChild(Child *aChild, const ChildUpdateResponseInfo &aInfo);

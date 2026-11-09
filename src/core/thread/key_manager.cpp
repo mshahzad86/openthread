@@ -632,6 +632,43 @@ Error KeyManager::BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId)
     return error;
 }
 
+Error KeyManager::GetEndDeviceDatasetPanAndKey(const MeshCoP::Dataset &aDataset,
+                                               bool                    aIsPending,
+                                               Mac::PanId             &aPanId,
+                                               NetworkKey             &aKey) const
+{
+    Error                  error = kErrorNone;
+    const PanIdAssignment *assignment;
+    NetworkKey             datasetKey;
+    NetworkKey             networkKey;
+
+    assignment = FindPanIdAssignment(mPanIdPool, mPanIdPoolSize, aPanId);
+    VerifyOrExit(assignment != nullptr, error = kErrorNotFound);
+
+    memcpy(aKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
+
+    if (aIsPending && (aDataset.Read<MeshCoP::NetworkKeyTlv>(datasetKey) == kErrorNone))
+    {
+        GetNetworkKey(networkKey);
+
+        if (datasetKey != networkKey)
+        {
+            // The PAN keys entered by hand are not tied to the network
+            // key, so the PAN key after the change can't be known.
+            LogWarn("Pending Dataset changes the Network Key; PAN 0x%04x keeps its current key", aPanId);
+        }
+    }
+
+exit:
+    return error;
+}
+
+void KeyManager::RemoveMultiPanTlvs(MeshCoP::Dataset &aDataset)
+{
+    aDataset.RemoveTlv(MeshCoP::Tlv::kPanIds);
+    aDataset.RemoveTlv(MeshCoP::Tlv::kPanKeys);
+}
+
 #if OPENTHREAD_FTD
 const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved, const void *aContext)
 {

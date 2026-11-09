@@ -1340,6 +1340,15 @@ exit:
 
 Error MeshForwarder::HandleDatagram(Message &aMessage, const Mac::Address &aMacSource)
 {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    if (FilterMultiPanDatagram(aMessage) != kErrorNone)
+    {
+        LogMultiPan("Dropped a TMF request from an end device on PAN 0x%04x", aMessage.GetPanId());
+        aMessage.Free();
+        return kErrorDrop;
+    }
+#endif
+
 #if OPENTHREAD_CONFIG_HISTORY_TRACKER_ENABLE
     Get<HistoryTracker::Local>().RecordRxMessage(aMessage, aMacSource);
 #endif
@@ -1353,6 +1362,230 @@ Error MeshForwarder::HandleDatagram(Message &aMessage, const Mac::Address &aMacS
 
     return Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(&aMessage));
 }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+
+// Multi-PAN: a device on an end-device (group) PAN only holds that
+// PAN's key, and must not be able to use the infrastructure network as
+// more than a parent. Its IPv6 traffic is forwarded normally, except
+// for TMF requests that only infrastructure nodes may make (see
+// `IsTmfUriDeniedForEndDevice()`). These are dropped at the parent,
+// which is the only node that can still tell where a request came from.
+
+bool MeshForwarder::IsMultiPanEndDevicePan(Mac::PanId aPanId) const
+{
+    return (aPanId != Get<Mac::Mac>().GetPanId()) && Get<KeyManager>().IsPanIdInList(aPanId);
+}
+
+bool MeshForwarder::IsTmfUriDeniedForEndDevice(const uint8_t *aCoap, uint16_t aLength)
+{
+    // Parses just enough of a CoAP request to get its Uri-Path. A
+    // response, or something that doesn't parse, is left to the TMF
+    // agent at the destination.
+    //
+    // Denied: everything under `c/` (commissioner petition and
+    // keep-alive, MGMT_ACTIVE/PENDING GET/SET, joiner relays, ...).
+
+    static constexpr uint8_t  kUriPathOption = 11;
+    static constexpr uint16_t kMaxPathLength = 16;
+
+    bool     denied = false;
+    char     path[kMaxPathLength + 1];
+    uint16_t pathLength   = 0;
+    uint16_t optionNumber = 0;
+    uint16_t pos;
+    uint8_t  code;
+
+    VerifyOrExit(aLength >= 4);
+    code = aCoap[1];
+    VerifyOrExit((code >= 1) && (code <= 4)); // GET, POST, PUT, DELETE
+
+    pos = 4 + (aCoap[0] & 0x0f);
+
+    while ((pos < aLength) && (aCoap[pos] != 0xff))
+    {
+        uint16_t fields[2] = {static_cast<uint16_t>(aCoap[pos] >> 4), static_cast<uint16_t>(aCoap[pos] & 0x0f)};
+
+        pos++;
+
+        for (uint16_t &field : fields)
+        {
+            if (field == 13)
+            {
+                VerifyOrExit(pos < aLength);
+                field = 13 + aCoap[pos++];
+            }
+            else if (field == 14)
+            {
+                VerifyOrExit(pos + 1 < aLength);
+                field = static_cast<uint16_t>(269 + ((aCoap[pos] << 8) | aCoap[pos + 1]));
+                pos += 2;
+            }
+            else if (field == 15)
+            {
+                ExitNow();
+            }
+        }
+
+        optionNumber += fields[0];
+
+        if (optionNumber > kUriPathOption)
+        {
+            break;
+        }
+
+        if (optionNumber == kUriPathOption)
+        {
+            if ((pathLength > 0) && (pathLength < kMaxPathLength))
+            {
+                path[pathLength++] = '/';
+            }
+
+            for (uint16_t i = 0; (i < fields[1]) && (pos + i < aLength) && (pathLength < kMaxPathLength); i++)
+            {
+                path[pathLength++] = static_cast<char>(aCoap[pos + i]);
+            }
+        }
+
+        pos += fields[1];
+    }
+
+    path[pathLength] = '\0';
+
+    denied = (pathLength >= 2) && (path[0] == 'c') && (path[1] == '/');
+
+exit:
+    return denied;
+}
+
+Error MeshForwarder::FilterMultiPanDatagram(const Message &aMessage) const
+{
+    // Walks the IPv6 header chain (Hop-by-Hop / Destination Options and
+    // IPv6-in-IPv6, as MPL uses) to the UDP header, so that wrapping a
+    // request doesn't get it past the check.
+
+    static constexpr uint8_t  kMaxHeaders  = 6;
+    static constexpr uint16_t kMaxCoapRead = 64;
+
+    Error       error = kErrorNone;
+    Ip6::Header ip6Header;
+    uint16_t    offset = 0;
+    uint8_t     nextHeader;
+    uint8_t     coap[kMaxCoapRead];
+    uint16_t    coapLength;
+
+    VerifyOrExit(IsMultiPanEndDevicePan(aMessage.GetPanId()));
+
+    VerifyOrExit(aMessage.Read(offset, ip6Header) == kErrorNone, error = kErrorDrop);
+    nextHeader = ip6Header.GetNextHeader();
+    offset += sizeof(Ip6::Header);
+
+    for (uint8_t i = 0; i < kMaxHeaders; i++)
+    {
+        switch (nextHeader)
+        {
+        case Ip6::kProtoHopOpts:
+        case Ip6::kProtoDstOpts:
+        {
+            Ip6::ExtensionHeader extHeader;
+
+            VerifyOrExit(aMessage.Read(offset, extHeader) == kErrorNone, error = kErrorDrop);
+            nextHeader = extHeader.GetNextHeader();
+            offset += extHeader.GetSize();
+            break;
+        }
+
+        case Ip6::kProtoIp6:
+            VerifyOrExit(aMessage.Read(offset, ip6Header) == kErrorNone, error = kErrorDrop);
+            nextHeader = ip6Header.GetNextHeader();
+            offset += sizeof(Ip6::Header);
+            break;
+
+        case Ip6::kProtoUdp:
+        {
+            Ip6::Udp::Header udpHeader;
+
+            VerifyOrExit(aMessage.Read(offset, udpHeader) == kErrorNone, error = kErrorDrop);
+            VerifyOrExit(udpHeader.GetDestinationPort() == Tmf::kUdpPort);
+            offset += sizeof(Ip6::Udp::Header);
+
+            coapLength = aMessage.ReadBytes(offset, coap, sizeof(coap));
+            VerifyOrExit(!IsTmfUriDeniedForEndDevice(coap, coapLength), error = kErrorDrop);
+            ExitNow();
+        }
+
+        default:
+            ExitNow();
+        }
+    }
+
+    // Too many nested headers for a stock end device.
+    error = kErrorDrop;
+
+exit:
+    return error;
+}
+
+Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo) const
+{
+    // A Mesh Header frame from an end-device PAN child (a stock FTD
+    // child sends one whenever the destination isn't its parent) is
+    // forwarded without being reassembled, so check its first fragment
+    // here. Later fragments can't be reassembled without it.
+
+    Error                  error     = kErrorNone;
+    FrameData              frameData = aRxInfo.mFrameData;
+    Lowpan::FragmentHeader fragmentHeader;
+    Ip6::Header            ip6Header;
+    bool                   nextHeaderCompressed;
+
+    VerifyOrExit(IsMultiPanEndDevicePan(aRxInfo.mLinkInfo.mPanId));
+
+    if (fragmentHeader.ParseFrom(frameData) == kErrorNone)
+    {
+        VerifyOrExit(fragmentHeader.GetDatagramOffset() == 0);
+    }
+
+    VerifyOrExit(Lowpan::Lowpan::IsLowpanHc(frameData), error = kErrorDrop);
+    error = Get<Lowpan::Lowpan>().DecompressBaseHeader(ip6Header, nextHeaderCompressed, aRxInfo.mMacAddrs, frameData);
+    VerifyOrExit(error == kErrorNone, error = kErrorDrop);
+
+    switch (ip6Header.GetNextHeader())
+    {
+    case Ip6::kProtoUdp:
+    {
+        Ip6::Udp::Header udpHeader;
+
+        if (nextHeaderCompressed)
+        {
+            VerifyOrExit(Lowpan::Lowpan::DecompressUdpHeader(udpHeader, frameData) == kErrorNone, error = kErrorDrop);
+        }
+        else
+        {
+            VerifyOrExit(frameData.Read(udpHeader) == kErrorNone, error = kErrorDrop);
+        }
+
+        VerifyOrExit(udpHeader.GetDestinationPort() == Tmf::kUdpPort);
+        VerifyOrExit(!IsTmfUriDeniedForEndDevice(frameData.GetBytes(), frameData.GetLength()), error = kErrorDrop);
+        break;
+    }
+
+    case Ip6::kProtoIcmp6:
+    case Ip6::kProtoTcp:
+        break;
+
+    default:
+        // Mesh Header frames are unicast; a stock end device doesn't
+        // send unicast with extension headers or encapsulation.
+        error = kErrorDrop;
+        break;
+    }
+
+exit:
+    return error;
+}
+
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
 
 Error MeshForwarder::GetFramePriority(RxInfo &aRxInfo, Message::Priority &aPriority)
 {

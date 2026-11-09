@@ -56,6 +56,12 @@
 
 namespace ot {
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+namespace MeshCoP {
+class Dataset;
+}
+#endif
+
 /**
  * @addtogroup core-security
  *
@@ -669,6 +675,30 @@ public:
      * @retval kErrorNotFound  No pool entry has PAN ID @p aPanId.
      */
     Error BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId);
+
+    /**
+     * Determines the PAN ID and Network Key an end device on a given PAN must find in a copy of an Active or Pending
+     * Dataset (Multi-PAN).
+     *
+     * @param[in]     aDataset    The (router's own) Active or Pending Dataset being copied.
+     * @param[in]     aIsPending  TRUE if @p aDataset is the Pending Dataset, FALSE if it is the Active one.
+     * @param[in,out] aPanId      On input, the end device's current PAN. On output, its PAN in @p aDataset.
+     * @param[out]    aKey        The Network Key of @p aPanId in @p aDataset.
+     *
+     * @retval kErrorNone      Successfully determined the PAN ID and the key.
+     * @retval kErrorNotFound  @p aPanId is not an end-device PAN (or has no key).
+     */
+    Error GetEndDeviceDatasetPanAndKey(const MeshCoP::Dataset &aDataset,
+                                       bool                    aIsPending,
+                                       Mac::PanId             &aPanId,
+                                       NetworkKey             &aKey) const;
+
+    /**
+     * Removes every Multi-PAN TLV from a Dataset (used for the per-PAN copies given to end devices).
+     *
+     * @param[in,out] aDataset  The Dataset.
+     */
+    static void RemoveMultiPanTlvs(MeshCoP::Dataset &aDataset);
 
 #if OPENTHREAD_FTD
     /**
