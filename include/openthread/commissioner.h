@@ -305,6 +305,7 @@ otError otCommissionerRemoveJoinerWithDiscerner(otInstance *aInstance, const otJ
  * @retval OT_ERROR_INVALID_ARGS  @p aGroupId is not a valid Group ID.
  * @retval OT_ERROR_ALREADY       @p aGroupId is the solo group of another device.
  * @retval OT_ERROR_NO_BUFS       No space left in the group registry.
+ * @retval OT_ERROR_INVALID_STATE  The commissioner is not active.
  */
 otError otCommissionerAddGroupMember(otInstance *aInstance, const otExtAddress *aEui64, uint8_t aGroupId);
 
@@ -317,6 +318,7 @@ otError otCommissionerAddGroupMember(otInstance *aInstance, const otExtAddress *
  *
  * @retval OT_ERROR_NONE       Successfully removed the mapping.
  * @retval OT_ERROR_NOT_FOUND  @p aEui64 has no group registry entry.
+ * @retval OT_ERROR_INVALID_STATE  The commissioner is not active.
  */
 otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddress *aEui64);
 
@@ -329,6 +331,7 @@ otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddres
  *
  * @retval OT_ERROR_NONE       Successfully rekeyed the group.
  * @retval OT_ERROR_NOT_FOUND  No device uses @p aGroupId.
+ * @retval OT_ERROR_INVALID_STATE  The commissioner is not active.
  */
 otError otCommissionerRekeyGroup(otInstance *aInstance, uint8_t aGroupId);
 
@@ -341,6 +344,7 @@ otError otCommissionerRekeyGroup(otInstance *aInstance, uint8_t aGroupId);
  *
  * @retval OT_ERROR_NONE       Successfully deleted the group.
  * @retval OT_ERROR_NOT_FOUND  No device uses @p aGroupId.
+ * @retval OT_ERROR_INVALID_STATE  The commissioner is not active.
  */
 otError otCommissionerDeleteGroup(otInstance *aInstance, uint8_t aGroupId);
 

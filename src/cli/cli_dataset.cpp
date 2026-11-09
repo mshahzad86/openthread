@@ -98,6 +98,14 @@ const Dataset::ComponentMapper *Dataset::LookupMapper(const char *aName) const
             &Dataset::OutputMeshLocalPrefix,
             &Dataset::ParseMeshLocalPrefix,
         },
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        {
+            "multipan",
+            &Components::mIsMultiPanConfigPresent,
+            &Dataset::OutputMultiPanConfig,
+            &Dataset::ParseMultiPanConfig,
+        },
+#endif
         {
             "networkkey",
             &Components::mIsNetworkKeyPresent,
@@ -117,12 +125,6 @@ const Dataset::ComponentMapper *Dataset::LookupMapper(const char *aName) const
             &Dataset::ParsePanId,
         },
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        {
-            "multipan",
-            &Components::mIsMultiPanConfigPresent,
-            &Dataset::OutputMultiPanConfig,
-            &Dataset::ParseMultiPanConfig,
-        },
         {
             "panids",
             &Components::mIsPanIdsPresent,

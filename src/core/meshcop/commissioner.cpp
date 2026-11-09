@@ -903,6 +903,9 @@ Error Commissioner::AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroup
     MultiPan::Registry &registry = Get<MultiPan::Registry>();
     Joiner             *joiner;
 
+    // Registry changes are written to the Leader with this
+    // commissioner's session: only an active commissioner can make them.
+    VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
     VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= Get<KeyManager>().GetMaxGroupId()),
                  error = kErrorInvalidArgs);
 
@@ -931,6 +934,7 @@ Error Commissioner::RemoveGroupMember(const Mac::ExtAddress &aEui64)
     Error   error = kErrorNone;
     Joiner *joiner;
 
+    VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
     SuccessOrExit(error = Get<MultiPan::Registry>().RemoveMember(aEui64));
 
     // A device that has a Joiner entry becomes a solo device, the same
@@ -954,6 +958,7 @@ Error Commissioner::RekeyGroup(uint8_t aGroupId)
     Error      error = kErrorNone;
     Mac::PanId panId = kNoAssignedPanId;
 
+    VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
     IgnoreError(Get<KeyManager>().GetPanIdForGroup(aGroupId, panId));
 
     // The group's PAN gets a new key on every node. Its members still
@@ -988,6 +993,7 @@ Error Commissioner::DeleteGroup(uint8_t aGroupId)
 {
     Error error = kErrorNone;
 
+    VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
     SuccessOrExit(error = Get<MultiPan::Registry>().RemoveGroup(aGroupId));
 
     // Disband: every member with a Joiner entry falls back to its own

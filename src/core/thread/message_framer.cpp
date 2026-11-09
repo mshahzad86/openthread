@@ -386,9 +386,11 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
     //
     // Without Multi-PAN, this is always the router's own PAN. With
     // Multi-PAN, a valid child uses its own PAN. With `kAnyPeer`, a
-    // peer that is not a valid neighbor (a child attaching, a joiner,
-    // or a device with a pre-configured dataset) uses the PAN it was
-    // seen on, else the PAN being handed out to the next joiner.
+    // peer that is not a valid neighbor (a child attaching or being
+    // restored, a joiner, or a device with a pre-configured dataset)
+    // uses the PAN it was seen on. Without any PAN context, an MLE
+    // peer is on PAN0 and anything else gets the broadcast PAN (never
+    // PAN0 for a joiner).
 
     Mac::PanId panId = Get<Mac::Mac>().GetPanId();
 
@@ -413,12 +415,13 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
 
     child = Get<ChildTable>().FindChild(aMacDest.GetExtended(), Child::kInStateAnyExceptInvalid);
 
-    if ((child != nullptr) && ((child->GetPanId() == panId) || keyManager.IsPanIdInList(child->GetPanId())))
+    if (child != nullptr)
     {
         // A device that is attaching (Parent Response, Child ID
         // Response, ...) is on the PAN of its Parent Request: an
-        // end-device PAN, or PAN0 for an infrastructure router.
-        panId = child->GetPanId();
+        // end-device PAN, or PAN0 for an infrastructure router. A child
+        // restored with an unknown PAN (0) uses PAN0 until it is heard.
+        panId = child->GetPanIdOr(panId);
         LogMultiPan("framer: attaching child -> PAN 0x%04x", panId);
     }
     else if (Get<Mac::Mac>().FindPeerPanId(aMacDest.GetExtended(), peerPanId))
