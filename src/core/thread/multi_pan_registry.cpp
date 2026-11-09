@@ -515,7 +515,7 @@ exit:
 //---------------------------------------------------------------------------------------------------------------------
 // Announcement (Network Data)
 
-void Registry::RemoveAnnouncement(uint8_t *aNetworkData, uint8_t &aLength)
+void Registry::RemoveInfrastructureData(uint8_t *aNetworkData, uint8_t &aLength)
 {
     uint8_t *cur = aNetworkData;
     uint8_t *end = aNetworkData + aLength;
@@ -527,8 +527,9 @@ void Registry::RemoveAnnouncement(uint8_t *aNetworkData, uint8_t &aLength)
 
         VerifyOrExit(cur + size <= end);
 
-        if ((tlv->GetType() == NetworkData::NetworkDataTlv::kTypeService) &&
-            (NetworkData::As<NetworkData::ServiceTlv>(tlv)->GetEnterpriseNumber() == kEnterpriseNumber))
+        if ((tlv->GetType() == NetworkData::NetworkDataTlv::kTypeCommissioningData) ||
+            ((tlv->GetType() == NetworkData::NetworkDataTlv::kTypeService) &&
+             (NetworkData::As<NetworkData::ServiceTlv>(tlv)->GetEnterpriseNumber() == kEnterpriseNumber)))
         {
             memmove(cur, cur + size, static_cast<size_t>(end - (cur + size)));
             end -= size;

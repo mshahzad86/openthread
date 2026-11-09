@@ -107,6 +107,27 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_MAX_STEERING_PANS
+ *
+ * The maximum number of end-device PANs a commissioner advertises per-PAN Steering Data for at once (one Discovery
+ * Response per PAN and Discovery Request). Joiners on further PANs wait until earlier ones finish. The per-PAN
+ * Steering Data is part of the Network Data, so keep this small.
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_MAX_STEERING_PANS
+#define OPENTHREAD_CONFIG_MULTI_PAN_MAX_STEERING_PANS 4
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_STEERING_DATA_LENGTH
+ *
+ * The length (bytes) of each per-PAN Steering Data bloom filter. Longer filters give fewer false positives (a joiner
+ * keeping a response for another PAN).
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_STEERING_DATA_LENGTH
+#define OPENTHREAD_CONFIG_MULTI_PAN_STEERING_DATA_LENGTH 16
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_MULTI_PAN_DEBUG_LOGS_ENABLE
  *
  * Define as 1 to emit the Multi-PAN debug logs (PAN allocation, framer and commissioning decisions) at warning level.

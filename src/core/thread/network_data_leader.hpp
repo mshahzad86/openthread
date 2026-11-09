@@ -237,6 +237,19 @@ public:
      */
     Error FindSteeringData(MeshCoP::SteeringData &aSteeringData) const;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Finds the Multi-PAN per-PAN Steering Data in the Commissioning Data.
+     *
+     * @param[out] aValue   A pointer to the TLV value.
+     * @param[out] aLength  The length of the TLV value.
+     *
+     * @retval kErrorNone      Found it.
+     * @retval kErrorNotFound  There is none.
+     */
+    Error FindMultiPanSteeringData(const uint8_t *&aValue, uint16_t &aLength) const;
+#endif
+
     /**
      * Indicates whether or not the Commissioning Data TLV indicates Joining is allowed.
      *

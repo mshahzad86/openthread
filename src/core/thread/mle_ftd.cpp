@@ -2767,6 +2767,9 @@ void Mle::HandleDiscoveryRequest(RxInfo &aRxInfo)
     }
 
     responseInfo.mPanId = aRxInfo.mMessage.GetPanId();
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    responseInfo.mIsJoiner = parsedDiscoveryRequestTlv && discoveryRequestTlvValue.GetJoinerFlag();
+#endif
 
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     // Send the MLE Discovery Response message on same radio link
@@ -2783,20 +2786,86 @@ exit:
 
 Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo)
 {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // A joiner keeps the PAN it learns from the Discovery Response it
+    // picks (the source PAN of the frame), and picks only a response
+    // whose Steering Data has its Joiner ID. So send one response per
+    // PAN with pending joiners, each with the Steering Data of the
+    // joiners assigned to that PAN, then one on a round-robin PAN for
+    // joiners without an EUI-64. Never on the router's own PAN.
+
+    Error          error  = kErrorNone;
+    bool           others = true;
+    const uint8_t *value;
+    uint16_t       length;
+    Mac::PanId     panId;
+
+    if ((Get<KeyManager>().GetPanIdCount() == 0) || !aInfo.mIsJoiner)
+    {
+        // No Multi-PAN list, or not a joiner: on the router's own PAN.
+        ExitNow(error = SendDiscoveryResponse(aDestination, aInfo, Get<Mac::Mac>().GetPanId(), nullptr));
+    }
+
+    if ((Get<NetworkData::Leader>().FindMultiPanSteeringData(value, length) == kErrorNone) && (length >= 1))
+    {
+        uint16_t offset = 1;
+
+        others = (value[0] & MeshCoP::MultiPanSteeringTlv::kFlagOtherJoiners) != 0;
+
+        while (offset + MeshCoP::MultiPanSteeringTlv::kEntryHeaderSize <= length)
+        {
+            MeshCoP::SteeringData steeringData;
+            uint8_t               steeringLength;
+
+            panId          = BigEndian::ReadUint16(&value[offset]);
+            steeringLength = value[offset + sizeof(uint16_t)];
+            offset += MeshCoP::MultiPanSteeringTlv::kEntryHeaderSize;
+
+            VerifyOrExit(offset + steeringLength <= length, error = kErrorParse);
+            offset += steeringLength;
+
+            if (!Get<KeyManager>().IsEndDevicePan(panId) ||
+                (steeringData.Init(steeringLength, &value[offset - steeringLength]) != kErrorNone))
+            {
+                continue;
+            }
+
+            IgnoreError(SendDiscoveryResponse(aDestination, aInfo, panId, &steeringData));
+        }
+    }
+
+    if (others)
+    {
+        panId = Get<MeshCoP::JoinerRouter>().AllocateRoundRobinPanId();
+        VerifyOrExit(panId != Mac::kPanIdBroadcast, error = kErrorNoBufs);
+        error = SendDiscoveryResponse(aDestination, aInfo, panId, nullptr);
+    }
+
+exit:
+    return error;
+#else
+    return SendDiscoveryResponse(aDestination, aInfo, aInfo.mPanId, nullptr);
+#endif
+}
+
+Error Mle::SendDiscoveryResponse(const Ip6::Address           &aDestination,
+                                 const DiscoveryResponseInfo  &aInfo,
+                                 Mac::PanId                    aSourcePanId,
+                                 const MeshCoP::SteeringData *aSteeringData)
+{
     Error                              error   = kErrorNone;
     TxMessage                         *message = nullptr;
     Tlv::Bookmark                      tlvBookmark;
     MeshCoP::DiscoveryResponseTlvValue discoveryResponseTlvValue;
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // The joiner keeps the PAN it learns from this response, so decide
-    // it exactly once here and let the frame builder read the decision.
-    SuccessOrExit(error = Get<MeshCoP::JoinerRouter>().SelectPanIdForDiscovery());
-#endif
+    OT_UNUSED_VARIABLE(aInfo); // Only used with multi-radio.
 
     VerifyOrExit((message = NewMleMessage(kCommandDiscoveryResponse)) != nullptr, error = kErrorNoBufs);
     message->SetDirectTransmission();
-    message->SetPanId(aInfo.mPanId);
+    // Without Multi-PAN this is the PAN of the Discovery Request (the
+    // destination PAN). With Multi-PAN it is the PAN the joiner is
+    // told (the source PAN; the destination PAN is broadcast).
+    message->SetPanId(aSourcePanId);
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     message->SetRadioType(aInfo.mRadioType);
 #endif
@@ -2829,7 +2898,14 @@ Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const Discove
     SuccessOrExit(error = Tlv::Append<MeshCoP::NetworkNameTlv>(
                       *message, Get<MeshCoP::NetworkIdentity>().GetNetworkName().GetAsCString()));
 
-    SuccessOrExit(error = message->AppendSteeringDataTlv());
+    if (aSteeringData != nullptr)
+    {
+        SuccessOrExit(error = MeshCoP::SteeringDataTlv::AppendTo(*message, *aSteeringData));
+    }
+    else
+    {
+        SuccessOrExit(error = message->AppendSteeringDataTlv());
+    }
 
     SuccessOrExit(
         error = Tlv::Append<MeshCoP::JoinerUdpPortTlv>(*message, Get<MeshCoP::JoinerRouter>().GetJoinerUdpPort()));

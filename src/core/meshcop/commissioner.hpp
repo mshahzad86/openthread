@@ -328,26 +328,6 @@ public:
     }
 
     /**
-     * Returns the PAN ID the Joiner Router should advertise in the next Discovery Response.
-     *
-     * A Discovery Request carries no joiner identity (the joiner's EUI-64 only becomes visible at
-     * DTLS time), so the "expected" joiner is the EUI-64 Joiner entry that was added (or
-     * refreshed) most recently and has not been finalized yet. This is exact when joiners are
-     * onboarded one at a time; a warning is logged if several pending entries disagree.
-     *
-     * @returns The expected joiner's assigned PAN ID, or `kNoAssignedPanId` if there is none.
-     */
-    uint16_t GetExpectedJoinerPanId(void) const;
-
-    /**
-     * Indicates whether a Joiner DTLS session is currently in progress.
-     *
-     * @retval TRUE   A joiner session has started and has not ended or timed out.
-     * @retval FALSE  No joiner session is in progress.
-     */
-    bool IsJoinerSessionActive(void) const { return (mActiveJoiner != nullptr) && mJoinerSessionTimer.IsRunning(); }
-
-    /**
      * Indicates whether a PAN ID is reserved by a Joiner entry (assigned at `joiner add` time but
      * possibly not yet attached), so the round-robin allocator must not hand it out.
      *
@@ -357,14 +337,6 @@ public:
      * @retval FALSE  No Joiner entry holds @p aPanId.
      */
     bool IsPanReserved(uint16_t aPanId) const;
-
-    /**
-     * Allocates the next free PAN pool entry (for joiners with no EUI-64), skipping PANs used by
-     * attached children, by a registered group, or reserved by a Joiner entry.
-     *
-     * @returns The allocated pool entry, or `nullptr` if the pool is exhausted.
-     */
-    const PanIdAssignment *AllocatePanId(void);
 
     /**
      * Records the operational Extended Address of a child that just got its Child ID Response, on
@@ -556,7 +528,16 @@ private:
     };
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    static bool IsPanReservedCallback(const void *aContext, uint16_t aPanId);
+    static constexpr uint8_t kMaxSteeringPans    = OPENTHREAD_CONFIG_MULTI_PAN_MAX_STEERING_PANS;
+    static constexpr uint8_t kSteeringDataLength = OPENTHREAD_CONFIG_MULTI_PAN_STEERING_DATA_LENGTH;
+    static constexpr uint8_t kMultiPanSteeringTlvMaxSize =
+        sizeof(Tlv) + 1 + kMaxSteeringPans * (MultiPanSteeringTlv::kEntryHeaderSize + kSteeringDataLength);
+
+    static_assert(kMultiPanSteeringTlvMaxSize <= 255, "per-PAN Steering Data TLV too large");
+    static_assert(kSteeringDataLength <= SteeringData::kMaxLength, "invalid per-PAN Steering Data length");
+
+    // Builds the per-PAN Steering Data TLV in `aTlv`; returns its size (0 if none).
+    uint8_t BuildMultiPanSteeringTlv(uint8_t *aTlv) const;
 #endif
 
     Error   Stop(ResignMode aResignMode);

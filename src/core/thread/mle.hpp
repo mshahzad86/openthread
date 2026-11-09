@@ -1671,6 +1671,9 @@ private:
     struct DiscoveryResponseInfo
     {
         Mac::PanId mPanId;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        bool mIsJoiner;
+#endif
 #if OPENTHREAD_CONFIG_MULTI_RADIO
         Radio::Type mRadioType;
 #endif
@@ -2434,6 +2437,10 @@ private:
                            const TlvList      &aTlvList,
                            const Message      *aRequestMessage = nullptr);
     Error SendDiscoveryResponse(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo);
+    Error SendDiscoveryResponse(const Ip6::Address           &aDestination,
+                                const DiscoveryResponseInfo  &aInfo,
+                                Mac::PanId                    aSourcePanId,
+                                const MeshCoP::SteeringData *aSteeringData);
     void  SetStateRouter(uint16_t aRloc16);
     void  SetStateLeader(uint16_t aRloc16, LeaderStartMode aStartMode);
     void  SetStateRouterOrLeader(DeviceRole aRole, uint16_t aRloc16, LeaderStartMode aStartMode);

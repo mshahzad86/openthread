@@ -78,6 +78,7 @@ public:
         kPanIds                  = OT_MESHCOP_TLV_PANIDS,                   ///< PAN IDs List TLV
         kMultiPanConfig          = OT_MESHCOP_TLV_MULTIPAN_CONFIG,          ///< Multi-PAN Configuration TLV
         kMultiPanJoinerPanId     = OT_MESHCOP_TLV_MULTIPAN_JOINER_PANID,    ///< Multi-PAN Joiner PAN ID TLV
+        kMultiPanSteering        = OT_MESHCOP_TLV_MULTIPAN_STEERING,        ///< Multi-PAN per-PAN Steering Data TLV
         kExtendedPanId           = OT_MESHCOP_TLV_EXTPANID,                 ///< Extended PAN ID TLV
         kNetworkName             = OT_MESHCOP_TLV_NETWORKNAME,              ///< Network Name TLV
         kPskc                    = OT_MESHCOP_TLV_PSKC,                     ///< PSKc TLV
@@ -1223,6 +1224,23 @@ typedef SimpleTlvInfo<Tlv::kMultiPanConfig, MultiPanConfigValue> MultiPanConfigT
  * arrive on at the Joiner Router; in Relay TX with the KEK, the PAN the Commissioner accepted for the joiner.
  */
 typedef UintTlvInfo<Tlv::kMultiPanJoinerPanId, uint16_t> MultiPanJoinerPanIdTlv;
+
+/**
+ * Defines the Multi-PAN per-PAN Steering Data TLV (Commissioner Dataset, so distributed in Network Data).
+ *
+ * Value: flags (1 byte), then for each advertised PAN: PAN ID (2 bytes, big-endian), Steering Data length (1 byte),
+ * Steering Data (bloom filter of the Joiner IDs assigned to that PAN). Only infrastructure routers read it; it is
+ * removed from the Network Data given to end devices.
+ */
+class MultiPanSteeringTlv
+{
+public:
+    static constexpr uint8_t kType             = Tlv::kMultiPanSteering; ///< The TLV Type.
+    static constexpr uint8_t kFlagOtherJoiners = 1 << 0; ///< Joiners without an EUI-64 (wildcard/discerner) pending.
+    static constexpr uint8_t kEntryHeaderSize  = sizeof(uint16_t) + sizeof(uint8_t); ///< PAN ID + length.
+
+    MultiPanSteeringTlv(void) = delete;
+};
 
 } // namespace MeshCoP
 

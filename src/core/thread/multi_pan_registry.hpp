@@ -274,14 +274,17 @@ public:
     const Entry *GetEntryAt(uint8_t aIndex) const { return (aIndex < kMaxEntries) ? &mEntries[aIndex] : nullptr; }
 
     /**
-     * Removes the registry's announcement (a Service TLV) from a copy of the Network Data.
+     * Removes the infrastructure-only parts from a copy of the Network Data: the registry announcement (a Service
+     * TLV) and the Commissioning Data (with the per-PAN Steering Data).
      *
-     * Used for the Network Data given to end devices, which must not learn they are on a Multi-PAN network.
+     * Used for the Network Data given to end devices: they must not learn they are on a Multi-PAN network, and a
+     * stock router-eligible end device without Commissioning Data never answers joiners' Discovery Requests (so it
+     * never acts as a Joiner Router).
      *
      * @param[in,out] aNetworkData  The Network Data TLVs.
      * @param[in,out] aLength       The length of @p aNetworkData.
      */
-    static void RemoveAnnouncement(uint8_t *aNetworkData, uint8_t &aLength);
+    static void RemoveInfrastructureData(uint8_t *aNetworkData, uint8_t &aLength);
 
     /**
      * Handles a TMF request (`c/mg`, `c/mr`) received by the Leader.

@@ -830,7 +830,7 @@ private:
     ChannelMask mScanChannelMask;
     uint8_t     mMaxFrameRetriesDirect;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    static constexpr uint8_t kNumPeerPanEntries = 4;
+    static constexpr uint8_t kNumPeerPanEntries = 16;
 
     struct PeerPanEntry
     {

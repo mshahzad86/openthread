@@ -526,6 +526,22 @@ exit:
     return error;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+Error Leader::FindMultiPanSteeringData(const uint8_t *&aValue, uint16_t &aLength) const
+{
+    Error                       error;
+    CommissioningDataSubTlvInfo subTlvInfo;
+
+    SuccessOrExit(error = FindCommissioningDataSubTlv(MeshCoP::Tlv::kMultiPanSteering, subTlvInfo));
+
+    aValue  = subTlvInfo.mValue;
+    aLength = subTlvInfo.mLength;
+
+exit:
+    return error;
+}
+#endif
+
 Error Leader::ReadCommissioningDataUint16SubTlv(MeshCoP::Tlv::Type aType, uint16_t &aValue) const
 {
     Error                       error;

@@ -49,11 +49,6 @@ JoinerRouter::JoinerRouter(Instance &aInstance)
     , mTimer(aInstance)
     , mJoinerUdpPort(0)
     , mIsJoinerPortConfigured(false)
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    , mHasPendingPanId(false)
-    , mPendingOrigin(kPendingNone)
-    , mPendingPanId(0)
-#endif
 {
 }
 
@@ -330,133 +325,18 @@ exit:
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
-Error JoinerRouter::SelectPanIdForDiscovery(void) { return DecidePanId(/* aAllowRoundRobin */ true); }
-
-Error JoinerRouter::DecidePanId(bool aAllowRoundRobin)
+uint16_t JoinerRouter::AllocateRoundRobinPanId(void)
 {
-    Error error   = kErrorNone;
-    bool  decided = false;
+    const PanIdAssignment *assignment = Get<KeyManager>().AllocateNextPanId();
+    uint16_t               panId      = Mac::kPanIdBroadcast;
 
-#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
-    Commissioner &commissioner = Get<Commissioner>();
-
-    if (commissioner.IsJoinerSessionActive())
+    if (assignment != nullptr)
     {
-        // Another Joiner is mid-commissioning. Its PAN must not change
-        // under it, so keep the pending PAN as is. (Concurrent
-        // onboarding on different PANs is not supported: a second
-        // joiner discovered now would be told the same PAN.)
-        decided = true;
-        LogMultiPan("SelectPanIdForDiscovery: session in progress, keep pending=%u 0x%04x", mHasPendingPanId,
-                    mPendingPanId);
-    }
-    else
-    {
-        // The Discovery Request carries no joiner identity, so the
-        // best the router can do is to advertise the PAN pre-assigned
-        // (at `commissioner joiner add` time) to the joiner the
-        // operator added most recently that has not finished
-        // commissioning yet.
-        uint16_t expectedPanId = commissioner.GetExpectedJoinerPanId();
-
-        if (expectedPanId != Commissioner::kNoAssignedPanId)
-        {
-            mPendingPanId    = expectedPanId;
-            mHasPendingPanId = true;
-            mPendingOrigin   = kPendingExpectedJoiner;
-            decided          = true;
-            LogMultiPan("SelectPanIdForDiscovery: expected joiner -> PAN 0x%04x", expectedPanId);
-        }
-    }
-#endif // OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
-
-    // Wildcard / discerner joiners have no pre-assigned PAN: allocate
-    // one from the round-robin pool. An unconsumed round-robin PAN is
-    // reused so repeated discoveries do not burn PANs.
-    if (aAllowRoundRobin && !decided && (!mHasPendingPanId || (mPendingOrigin == kPendingExpectedJoiner)))
-    {
-        const PanIdAssignment *assignment;
-
-#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
-        assignment = Get<Commissioner>().AllocatePanId();
-#else
-        assignment = Get<KeyManager>().AllocateNextPanId();
-#endif
-
-        if (assignment != nullptr)
-        {
-            mPendingPanId    = assignment->mPanId;
-            mHasPendingPanId = true;
-            mPendingOrigin   = kPendingRoundRobin;
-            LogMultiPan("Pre-allocated PAN 0x%04x from pool for next joiner", assignment->mPanId);
-        }
-        else
-        {
-            mHasPendingPanId = false;
-            mPendingOrigin   = kPendingNone;
-
-            // Fail closed when Multi-PAN is in use: the joiner is not
-            // silently put on the router's own PAN.
-            if (Get<KeyManager>().GetPanIdCount() > 0)
-            {
-                error = kErrorNoBufs;
-                LogWarn("PAN pool exhausted, no PAN for the next joiner");
-            }
-        }
+        panId = assignment->mPanId;
+        LogMultiPan("Round-robin PAN 0x%04x for a joiner without EUI-64", panId);
     }
 
-    return error;
-}
-
-uint16_t JoinerRouter::GetOrAllocateNextPanId(void)
-{
-    if (!mHasPendingPanId)
-    {
-        // Not a Discovery Response: only pick up a PAN pre-assigned to
-        // an expected joiner, never burn a round-robin PAN for a frame
-        // that happens to be addressed to an unknown device.
-        IgnoreError(DecidePanId(/* aAllowRoundRobin */ false));
-    }
-
-    if (mHasPendingPanId)
-    {
-        ExitNow();
-    }
-
-    // No PAN decided. Without a Multi-PAN list this is the stock case
-    // (the router's own PAN). With one, never fall back to the router's
-    // own PAN (PAN0): it is for infrastructure routers only.
-    return (Get<KeyManager>().GetPanIdCount() > 0) ? Mac::kPanIdBroadcast : Get<Mac::Mac>().GetPanId();
-
-exit:
-    return mPendingPanId;
-}
-
-bool JoinerRouter::PeekPendingPanId(uint16_t &aPanId) const
-{
-    if (mHasPendingPanId)
-    {
-        aPanId = mPendingPanId;
-    }
-
-    return mHasPendingPanId;
-}
-
-bool JoinerRouter::LookupPendingPanId(uint16_t &aPanId)
-{
-    bool found = false;
-
-    LogMultiPan("LookupPendingPanId: hasPending=%u pending=0x%04x", mHasPendingPanId, mPendingPanId);
-
-    VerifyOrExit(mHasPendingPanId);
-
-    aPanId           = mPendingPanId;
-    mHasPendingPanId = false;
-    mPendingOrigin   = kPendingNone;
-    found            = true;
-
-exit:
-    return found;
+    return panId;
 }
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE

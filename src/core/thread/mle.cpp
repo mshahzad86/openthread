@@ -3695,8 +3695,9 @@ Error Mle::TxMessage::AppendNetworkDataTlv(NetworkData::Type aType, bool aForEnd
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
     if (aForEndDevicePan)
     {
-        // An end device must not learn it is on a Multi-PAN network.
-        MultiPan::Registry::RemoveAnnouncement(networkData, length);
+        // An end device must not learn it is on a Multi-PAN network,
+        // nor act as a Joiner Router.
+        MultiPan::Registry::RemoveInfrastructureData(networkData, length);
     }
 #else
     OT_UNUSED_VARIABLE(aForEndDevicePan);

@@ -401,7 +401,21 @@ void Commissioner::SendCommissionerSet(void)
     dataset.SetSessionId(mSessionId);
     ComputeBloomFilter(dataset.UpdateSteeringData());
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    {
+        // The per-PAN Steering Data rides along as an extra TLV of the
+        // Commissioner Dataset. The standard Steering Data is kept (the
+        // union of all joiners): it tells infrastructure routers that
+        // joining is open, and end devices never see the Commissioning
+        // Data at all.
+        uint8_t tlvs[kMultiPanSteeringTlvMaxSize];
+        uint8_t length = BuildMultiPanSteeringTlv(tlvs);
+
+        error = SendMgmtCommissionerSetRequest(dataset, (length > 0) ? tlvs : nullptr, length);
+    }
+#else
     error = SendMgmtCommissionerSetRequest(dataset, nullptr, 0);
+#endif
 
 exit:
     LogWarnOnError(error, "send MGMT_COMMISSIONER_SET.req");
@@ -625,39 +639,119 @@ exit:
     return error;
 }
 
-uint16_t Commissioner::GetExpectedJoinerPanId(void) const
+uint8_t Commissioner::BuildMultiPanSteeringTlv(uint8_t *aTlv) const
 {
-    const Joiner *expected  = nullptr;
-    bool          ambiguous = false;
+    // Each joiner learns its own PAN while searching: for each PAN with
+    // pending EUI-64 joiners, a bloom filter of only those joiners'
+    // Joiner IDs. A stock joiner keeps only a Discovery Response whose
+    // Steering Data has its Joiner ID, i.e. the one for its PAN. At most
+    // `kMaxSteeringPans` PANs at once, oldest first; the rest wait.
+
+    Mac::PanId pans[kMaxSteeringPans];
+    uint32_t   firstSeqs[kMaxSteeringPans];
+    uint8_t    numPans = 0;
+    uint8_t    flags   = 0;
+    uint8_t    length  = 0;
+    uint8_t   *value   = &aTlv[sizeof(Tlv)];
 
     for (const Joiner &joiner : mJoiners)
     {
-        if ((joiner.mType == Joiner::kTypeUnused) || joiner.mFinalized || (GetAssignedPanId(joiner) == kNoAssignedPanId))
+        Mac::PanId panId;
+        uint8_t    index;
+
+        if ((joiner.mType == Joiner::kTypeUnused) || joiner.mFinalized)
         {
             continue;
         }
 
-        if (expected == nullptr)
+        panId = (joiner.mType == Joiner::kTypeEui64) ? GetAssignedPanId(joiner) : kNoAssignedPanId;
+
+        if (panId == kNoAssignedPanId)
         {
-            expected = &joiner;
+            // Wildcard / discerner joiner: one round-robin response.
+            flags |= MultiPanSteeringTlv::kFlagOtherJoiners;
             continue;
         }
 
-        ambiguous = ambiguous || (GetAssignedPanId(*expected) != GetAssignedPanId(joiner));
-
-        if (joiner.mAddSequence > expected->mAddSequence)
+        for (index = 0; index < numPans; index++)
         {
-            expected = &joiner;
+            if (pans[index] == panId)
+            {
+                firstSeqs[index] = Min(firstSeqs[index], joiner.mAddSequence);
+                break;
+            }
         }
+
+        if (index < numPans)
+        {
+            continue;
+        }
+
+        if (numPans < kMaxSteeringPans)
+        {
+            index = numPans++;
+        }
+        else
+        {
+            // Full: replace the most recently added PAN if this one is older.
+            index = 0;
+
+            for (uint8_t i = 1; i < numPans; i++)
+            {
+                if (firstSeqs[i] > firstSeqs[index])
+                {
+                    index = i;
+                }
+            }
+
+            if (firstSeqs[index] < joiner.mAddSequence)
+            {
+                continue;
+            }
+        }
+
+        pans[index]      = panId;
+        firstSeqs[index] = joiner.mAddSequence;
     }
 
-    if (ambiguous)
+    VerifyOrExit((numPans > 0) || (flags != 0));
+
+    value[length++] = flags;
+
+    for (uint8_t i = 0; i < numPans; i++)
     {
-        LogWarn("Several pending joiners with different PANs; advertising the most recently added (0x%04x)",
-                GetAssignedPanId(*expected));
+        SteeringData steeringData;
+
+        IgnoreError(steeringData.Init(kSteeringDataLength));
+
+        for (const Joiner &joiner : mJoiners)
+        {
+            Mac::ExtAddress joinerId;
+
+            if ((joiner.mType != Joiner::kTypeEui64) || joiner.mFinalized || (GetAssignedPanId(joiner) != pans[i]))
+            {
+                continue;
+            }
+
+            ComputeJoinerId(joiner.mSharedId.mEui64, joinerId);
+            IgnoreError(steeringData.UpdateBloomFilter(joinerId));
+        }
+
+        BigEndian::WriteUint16(pans[i], &value[length]);
+        length += sizeof(uint16_t);
+        value[length++] = steeringData.GetLength();
+        memcpy(&value[length], steeringData.GetData(), steeringData.GetLength());
+        length += steeringData.GetLength();
+
+        LogMultiPan("Per-PAN steering data: PAN 0x%04x", pans[i]);
     }
 
-    return (expected != nullptr) ? GetAssignedPanId(*expected) : kNoAssignedPanId;
+    aTlv[0] = MultiPanSteeringTlv::kType;
+    aTlv[1] = length;
+    length += sizeof(Tlv);
+
+exit:
+    return length;
 }
 
 bool Commissioner::IsPanReserved(uint16_t aPanId) const
@@ -674,18 +768,6 @@ bool Commissioner::IsPanReserved(uint16_t aPanId) const
     }
 
     return reserved;
-}
-
-bool Commissioner::IsPanReservedCallback(const void *aContext, uint16_t aPanId)
-{
-    return static_cast<const Commissioner *>(aContext)->IsPanReserved(aPanId);
-}
-
-const PanIdAssignment *Commissioner::AllocatePanId(void)
-{
-    KeyManager &keyMgr = Get<KeyManager>();
-
-    return keyMgr.AllocateNextPanId(&Commissioner::IsPanReservedCallback, this);
 }
 
 void Commissioner::RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExtAddress, uint16_t aPanId)
@@ -815,6 +897,8 @@ Error Commissioner::AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroup
         IgnoreError(ResolveJoinerPanId(*joiner, aEui64));
     }
 
+
+    SendCommissionerSet();
 exit:
     return error;
 }
@@ -836,6 +920,8 @@ Error Commissioner::RemoveGroupMember(const Mac::ExtAddress &aEui64)
         IgnoreError(ResolveJoinerPanId(*joiner, aEui64));
     }
 
+
+    SendCommissionerSet();
 exit:
     return error;
 }
@@ -902,6 +988,8 @@ Error Commissioner::DeleteGroup(uint8_t aGroupId)
         }
     }
 
+
+    SendCommissionerSet();
 exit:
     return error;
 }
@@ -1438,9 +1526,9 @@ void Commissioner::SendJoinFinalizeResponse(const Coap::Message &aRequest, State
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     if (mActiveJoiner != nullptr)
     {
-        // This joiner is done commissioning: it is no longer the one the next Discovery
-        // Response should be advertised for.
+        // This joiner is done commissioning: its PAN is no longer advertised for it.
         mActiveJoiner->mFinalized = true;
+        SendCommissionerSet();
     }
 #endif
 

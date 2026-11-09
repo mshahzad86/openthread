@@ -207,11 +207,13 @@ start:
             break;
 
         case Mle::kCommandDiscoveryResponse:
-            buildInfo.mPanIds.SetDestination(aMessage.GetPanId());
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-            // Multi-PAN: the source PAN tells the joiner which PAN it
-            // is assigned (decided by `SelectPanIdForDiscovery()`).
-            buildInfo.mPanIds.SetSource(Get<MeshCoP::JoinerRouter>().GetOrAllocateNextPanId());
+            // Multi-PAN: the source PAN tells the joiner which PAN it is
+            // assigned (one response per PAN, see `SendDiscoveryResponse()`).
+            buildInfo.mPanIds.SetSource(aMessage.GetPanId());
+            buildInfo.mPanIds.SetDestination(Mac::kPanIdBroadcast);
+#else
+            buildInfo.mPanIds.SetDestination(aMessage.GetPanId());
 #endif
             break;
 
@@ -424,13 +426,12 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
         // end-device PAN records its sender's PAN above.
         LogMultiPan("framer: MLE peer without PAN context -> PAN 0x%04x", panId);
     }
-    else
+    else if (keyManager.GetPanIdCount() > 0)
     {
-        // No PAN context for this peer: a new commissioning joiner. With
-        // a Multi-PAN list this is never PAN0 (broadcast PAN if no PAN is
-        // decided; the Joiner Router does not send to such joiners).
-        panId = Get<MeshCoP::JoinerRouter>().GetOrAllocateNextPanId();
-        LogMultiPan("framer: commissioning frame -> PAN 0x%04x", panId);
+        // No PAN context for this peer (a joiner whose frames were never
+        // seen): never PAN0.
+        panId = Mac::kPanIdBroadcast;
+        LogMultiPan("framer: commissioning frame without PAN context -> broadcast PAN");
     }
 
 exit:
