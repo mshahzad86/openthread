@@ -206,6 +206,16 @@ start:
             buildInfo.mPanIds.SetDestination(aMessage.GetPanId());
             break;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+        case Mle::kCommandAdvertisement:
+            // An Advertisement sent on an end-device PAN (C11).
+            if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()))
+            {
+                buildInfo.mPanIds.SetBothSourceDestination(aMessage.GetPanId());
+            }
+            break;
+#endif
+
         case Mle::kCommandDiscoveryResponse:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
             // Multi-PAN: the source PAN tells the joiner which PAN it is

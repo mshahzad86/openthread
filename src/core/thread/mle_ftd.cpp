@@ -619,6 +619,85 @@ void Mle::ScheduleUnicastAdvertisementTo(const Router &aRouter)
     mDelayedSender.ScheduleAdvertisement(destination, GenerateRandomDelay(kMaxUnicastAdvertisementDelay));
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+void Mle::HandleEndDevicePanAdvertisement(Mac::PanId aPanId)
+{
+    uint8_t groupId = Get<KeyManager>().GetGroupIdForPan(aPanId);
+
+    VerifyOrExit(IsRouterOrLeader() && (groupId != kUnboundGroupId) && (groupId <= 64));
+
+    mIslandGroupMask |= (static_cast<uint64_t>(1) << (groupId - 1));
+
+    if (!mIslandTimer.IsRunning())
+    {
+        mIslandTimer.Start(Random::NonCrypto::GenerateUpToExcluding<uint32_t>(kIslandAdvertMaxDelay));
+    }
+
+exit:
+    return;
+}
+
+void Mle::HandleIslandTimer(void)
+{
+    // Answer each end-device PAN where a partition of end devices was
+    // heard with one Advertisement of ours (on that PAN, secured with
+    // its key). A stock router of that partition finds our partition
+    // better (see `SetLeaderWeightingForEndDevicePan()`) and attaches
+    // to us through a Parent Request on its PAN; its own children
+    // follow when they lose it. Rate-limited per round.
+
+    uint64_t mask = mIslandGroupMask;
+
+    mIslandGroupMask = 0;
+
+    VerifyOrExit((mask != 0) && IsRouterOrLeader());
+
+    for (uint8_t groupId = 1; groupId <= 64; groupId++)
+    {
+        Mac::PanId panId;
+
+        if (((mask >> (groupId - 1)) & 1) == 0)
+        {
+            continue;
+        }
+
+        if (Get<KeyManager>().GetPanIdForGroup(groupId, panId) == kErrorNone)
+        {
+            LogNote("End-device partition heard on PAN 0x%04x: advertising our partition there", panId);
+            SendAdvertisement(Ip6::Address::GetLinkLocalAllNodesMulticast(), panId);
+        }
+    }
+
+    mIslandTimer.Start(kIslandAdvertCooldown);
+
+exit:
+    return;
+}
+
+void Mle::SendAdvertisement(const Ip6::Address &aDestination, Mac::PanId aPanId)
+{
+    // Our Advertisement, on an end-device PAN (C11). The receiving
+    // devices are never our routers: C10 drops their Link Requests.
+
+    Error      error   = kErrorNone;
+    TxMessage *message = nullptr;
+
+    VerifyOrExit(IsRouterOrLeader() && !IsAttaching());
+
+    VerifyOrExit((message = NewMleMessage(kCommandAdvertisement)) != nullptr, error = kErrorNoBufs);
+    message->SetPanId(aPanId);
+    SuccessOrExit(error = message->AppendSourceAddressAndLeaderDataTlvs());
+    SuccessOrExit(error = message->AppendRouteTlv());
+    SuccessOrExit(error = message->SendTo(aDestination));
+
+    Log(kMessageSend, kTypeAdvertisement, aDestination);
+
+exit:
+    FreeMessageOnError(message, error);
+    LogSendError(kTypeAdvertisement, error);
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 void Mle::SendAdvertisement(const Ip6::Address &aDestination)
 {
     Error      error   = kErrorNone;

@@ -96,6 +96,10 @@ Mle::Mle(Instance &aInstance)
     , mRouterTable(aInstance)
     , mRoleTransitioner(aInstance)
     , mTxChallengeTable(aInstance)
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    , mIslandTimer(aInstance)
+    , mIslandGroupMask(0)
+#endif
 #endif // OPENTHREAD_FTD
 {
     mParent.Init(aInstance);
@@ -1705,6 +1709,14 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
     // (Link Request / Accept, Advertisement, ...). PAN0 is not affected.
     if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()) && !IsMleCommandAllowedFromEndDevice(command))
     {
+        if (command == kCommandAdvertisement)
+        {
+            // Stock end devices that lost every infrastructure parent
+            // formed a partition of their own on their group PAN: pull
+            // them back (C11).
+            HandleEndDevicePanAdvertisement(aMessage.GetPanId());
+        }
+
         LogDebg("Multi-PAN: dropped MLE command %u from end-device PAN 0x%04x", command, aMessage.GetPanId());
         ExitNow();
     }
@@ -3980,6 +3992,14 @@ Error Mle::TxMessage::SendTo(const Ip6::Address &aDestination)
         Write(offset, authData.mSecurityHeader);
         offset += sizeof(SecurityHeader);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+        if (Get<KeyManager>().IsEndDevicePan(DeterminePanId(aDestination)))
+        {
+            // TLVs start after the command byte.
+            SetLeaderWeightingForEndDevicePan(offset + sizeof(uint8_t));
+        }
+#endif
+
         authData.mSenderAddr   = messageInfo.GetSockAddr();
         authData.mReceiverAddr = messageInfo.GetPeerAddr();
 
@@ -3994,6 +4014,40 @@ Error Mle::TxMessage::SendTo(const Ip6::Address &aDestination)
 exit:
     return error;
 }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+void Mle::TxMessage::SetLeaderWeightingForEndDevicePan(uint16_t aTlvsOffset)
+{
+    // C11: the Leader Data told to a device on an end-device PAN has
+    // the highest weighting, so a stock router-eligible device always
+    // finds our partition better than one formed by end devices alone
+    // (Thread compares the weighting first): it attaches to us as a
+    // child (and C10 keeps it a child) instead of staying on its own.
+    // Our own partition ID is kept: we never claim to be part of the
+    // end devices' partition.
+
+    static constexpr uint8_t kWeighting = 255;
+
+    uint16_t offset = aTlvsOffset;
+    Tlv      tlv;
+
+    while (Read(offset, tlv) == kErrorNone)
+    {
+        if (tlv.GetType() == Tlv::kLeaderData)
+        {
+            if (tlv.GetLength() >= sizeof(LeaderDataTlvValue))
+            {
+                // Value: Partition ID (4 bytes), then the weighting.
+                Write<uint8_t>(offset + sizeof(Tlv) + sizeof(uint32_t), kWeighting);
+            }
+
+            break;
+        }
+
+        offset += sizeof(Tlv) + tlv.GetLength();
+    }
+}
+#endif
 
 Mac::PanId Mle::TxMessage::DeterminePanId(const Ip6::Address &aDestination) const
 {
