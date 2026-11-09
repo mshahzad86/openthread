@@ -231,6 +231,9 @@ Instance::Instance(void)
     , mAnnounceBegin(*this)
     , mPanIdQuery(*this)
     , mEnergyScan(*this)
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    , mMultiPanRegistry(*this)
+#endif
 #if OPENTHREAD_CONFIG_TMF_ANYCAST_LOCATOR_ENABLE
     , mAnycastLocator(*this)
 #endif

@@ -204,6 +204,7 @@ typedef struct otOperationalDatasetComponents
     bool mIsDelayPresent;            ///< TRUE if Delay Timer is present, FALSE otherwise.
     bool mIsPanIdPresent;            ///< TRUE if PAN ID is present, FALSE otherwise.
     bool mIsPanIdsPresent;           ///< TRUE if Multi-PAN PAN ID list is present, FALSE otherwise.
+    bool mIsMultiPanConfigPresent;   ///< TRUE if Multi-PAN configuration is present, FALSE otherwise.
     bool mIsChannelPresent;          ///< TRUE if Channel is present, FALSE otherwise.
     bool mIsPskcPresent;             ///< TRUE if PSKc is present, FALSE otherwise.
     bool mIsSecurityPolicyPresent;   ///< TRUE if Security Policy is present, FALSE otherwise.
@@ -234,6 +235,22 @@ typedef struct otPanIdList
 } otPanIdList;
 
 /**
+ * Represents the Multi-PAN configuration: the end-device PAN range and the group mapping epoch.
+ *
+ * If `mPanCount` is non-zero, the end-device PANs are `mPanBase` ... `mPanBase + mPanCount - 1` (and the PAN ID list,
+ * if any, is ignored). If it is zero, the PAN ID list gives them.
+ *
+ * Group `g` (1 ... number of PANs) uses PAN number `(g - 1 + mEpoch) mod (number of PANs)`. Changing the epoch moves
+ * every group, so it should only be changed through a Pending Dataset.
+ */
+typedef struct otMultiPanConfig
+{
+    otPanId mPanBase;  ///< First end-device PAN ID (when `mPanCount` is non-zero).
+    uint8_t mPanCount; ///< Number of end-device PANs, or zero to use the PAN ID list.
+    uint8_t mEpoch;    ///< Group mapping epoch.
+} otMultiPanConfig;
+
+/**
  * Represents an Active or Pending Operational Dataset.
  *
  * Components in Dataset are optional. `mComponents` structure specifies which components are present in the Dataset.
@@ -249,6 +266,7 @@ typedef struct otOperationalDataset
     uint32_t                       mDelay;            ///< Delay Timer
     otPanId                        mPanId;            ///< PAN ID
     otPanIdList                    mPanIds;           ///< Multi-PAN list of PAN IDs
+    otMultiPanConfig               mMultiPanConfig;   ///< Multi-PAN configuration (PAN range, epoch)
     uint16_t                       mChannel;          ///< Channel
     otPskc                         mPskc;             ///< PSKc
     otSecurityPolicy               mSecurityPolicy;   ///< Security Policy
@@ -323,6 +341,7 @@ typedef enum otMeshcopTlvType
     OT_MESHCOP_TLV_DISCOVERYRESPONSE        = 129, ///< meshcop Discovery Response TLV
     OT_MESHCOP_TLV_JOINERADVERTISEMENT      = 241, ///< meshcop Joiner Advertisement TLV (experimental)
     OT_MESHCOP_TLV_PANIDS                   = 242, ///< meshcop Multi-PAN PAN ID List TLV (experimental)
+    OT_MESHCOP_TLV_MULTIPAN_CONFIG          = 244, ///< meshcop Multi-PAN Configuration TLV (experimental)
 } otMeshcopTlvType;
 
 /**

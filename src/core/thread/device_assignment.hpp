@@ -67,33 +67,6 @@ inline const PanIdAssignment *FindPanIdAssignment(const PanIdAssignment *aPool, 
     return rval;
 }
 
-/**
- * Finds the pool entry already bound to a given (non-zero) Commissioner Group ID, if any.
- *
- * Used to reuse a group's already-allocated PAN and Network Key for every member after the first.
- *
- * @param[in] aPool      The pool.
- * @param[in] aPoolSize  The number of entries in @p aPool.
- * @param[in] aGroupId   The Group ID to look up.
- *
- * @returns A pointer to the bound entry, or `nullptr` if none.
- */
-inline const PanIdAssignment *FindGroupBinding(const PanIdAssignment *aPool, uint8_t aPoolSize, uint8_t aGroupId)
-{
-    const PanIdAssignment *rval = nullptr;
-
-    for (uint8_t i = 0; (aGroupId != kUnboundGroupId) && (i < aPoolSize); i++)
-    {
-        if (aPool[i].mGroupId == aGroupId)
-        {
-            rval = &aPool[i];
-            break;
-        }
-    }
-
-    return rval;
-}
-
 } // namespace ot
 
 #endif // OT_CORE_THREAD_DEVICE_ASSIGNMENT_HPP_

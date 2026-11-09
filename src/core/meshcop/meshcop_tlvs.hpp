@@ -76,6 +76,7 @@ public:
         kChannel                 = OT_MESHCOP_TLV_CHANNEL,                  ///< Channel TLV
         kPanId                   = OT_MESHCOP_TLV_PANID,                    ///< PAN ID TLV
         kPanIds                  = OT_MESHCOP_TLV_PANIDS,                   ///< PAN IDs List TLV
+        kMultiPanConfig          = OT_MESHCOP_TLV_MULTIPAN_CONFIG,          ///< Multi-PAN Configuration TLV
         kExtendedPanId           = OT_MESHCOP_TLV_EXTPANID,                 ///< Extended PAN ID TLV
         kNetworkName             = OT_MESHCOP_TLV_NETWORKNAME,              ///< Network Name TLV
         kPskc                    = OT_MESHCOP_TLV_PSKC,                     ///< PSKc TLV
@@ -1170,6 +1171,49 @@ public:
  * Defines PAN IDs List TLV constants and types.
  */
 typedef SimpleTlvInfo<Tlv::kPanIds, otPanIdList> PanIdsTlv;
+
+/**
+ * Represents the value of a Multi-PAN Configuration TLV: PAN base (2 bytes, big-endian), PAN count (1 byte) and
+ * group mapping epoch (1 byte).
+ */
+OT_TOOL_PACKED_BEGIN
+class MultiPanConfigValue
+{
+public:
+    /**
+     * Initializes the value from an `otMultiPanConfig`.
+     *
+     * @param[in] aConfig  The configuration.
+     */
+    void SetFrom(const otMultiPanConfig &aConfig)
+    {
+        mPanBase  = BigEndian::HostSwap16(aConfig.mPanBase);
+        mPanCount = aConfig.mPanCount;
+        mEpoch    = aConfig.mEpoch;
+    }
+
+    /**
+     * Copies the value to an `otMultiPanConfig`.
+     *
+     * @param[out] aConfig  The configuration.
+     */
+    void CopyTo(otMultiPanConfig &aConfig) const
+    {
+        aConfig.mPanBase  = BigEndian::HostSwap16(mPanBase);
+        aConfig.mPanCount = mPanCount;
+        aConfig.mEpoch    = mEpoch;
+    }
+
+private:
+    uint16_t mPanBase;
+    uint8_t  mPanCount;
+    uint8_t  mEpoch;
+} OT_TOOL_PACKED_END;
+
+/**
+ * Defines Multi-PAN Configuration TLV constants and types.
+ */
+typedef SimpleTlvInfo<Tlv::kMultiPanConfig, MultiPanConfigValue> MultiPanConfigTlv;
 
 } // namespace MeshCoP
 

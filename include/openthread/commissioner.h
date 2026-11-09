@@ -289,61 +289,83 @@ otError otCommissionerRemoveJoiner(otInstance *aInstance, const otExtAddress *aE
 otError otCommissionerRemoveJoinerWithDiscerner(otInstance *aInstance, const otJoinerDiscerner *aDiscerner);
 
 /**
- * Maps a device's EUI-64 to a Group ID in the preconfigured Group Registry.
+ * Maps a device's EUI-64 to a Group ID in the Multi-PAN group registry.
  *
- * When `otCommissionerAddJoiner()` is later called (or was already called) for this EUI-64,
- * it is handed the PAN ID/Network Key already bound to the group (allocating one on the
- * first member seen), instead of the plain per-device round-robin allocation. If the device
- * already has a Joiner entry whose resolved PAN changes as a result, it is force-detached so
- * it rejoins on the new PAN.
+ * Group `g` uses the end-device PAN calculated from the dataset (`(g - 1 + epoch) mod count`), so every node maps it
+ * to the same PAN. If the device already has a Joiner entry whose PAN changes as a result, it is force-detached so it
+ * rejoins on the new PAN.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  * @param[in]  aEui64     A pointer to the device's IEEE EUI-64.
- * @param[in]  aGroupId   The Group ID to associate with @p aEui64. Must be non-zero.
+ * @param[in]  aGroupId   The Group ID (1 ... number of end-device PANs).
  *
  * @retval OT_ERROR_NONE          Successfully added (or updated) the mapping.
- * @retval OT_ERROR_INVALID_ARGS  @p aGroupId is the reserved "no group" value (0).
- * @retval OT_ERROR_NO_BUFS       No space left in the Group Registry.
+ * @retval OT_ERROR_INVALID_ARGS  @p aGroupId is not a valid Group ID.
+ * @retval OT_ERROR_ALREADY       @p aGroupId is the solo group of another device.
+ * @retval OT_ERROR_NO_BUFS       No space left in the group registry.
  */
 otError otCommissionerAddGroupMember(otInstance *aInstance, const otExtAddress *aEui64, uint8_t aGroupId);
 
 /**
- * Un-maps a device from its group. The device falls back to the plain per-device
- * round-robin allocator, the way an EUI-64 with no registry entry always has. The rest of
- * the group keeps its existing PAN/Network Key.
+ * Removes a device from its group. It becomes a solo device (a group of one, with a Group ID from this commissioner's
+ * solo block). The rest of the group keeps its PAN and key.
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  * @param[in]  aEui64     A pointer to the device's IEEE EUI-64.
  *
  * @retval OT_ERROR_NONE       Successfully removed the mapping.
- * @retval OT_ERROR_NOT_FOUND  @p aEui64 has no Group Registry entry.
+ * @retval OT_ERROR_NOT_FOUND  @p aEui64 has no group registry entry.
  */
 otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddress *aEui64);
 
 /**
- * Rekeys a group: allocates a fresh PAN/Network Key and moves every current member onto
- * it, force-detaching each one that is currently attached.
+ * Rekeys a group: its PAN gets a new key on every node, and its attached members are force-detached. The members
+ * hold the old key, so they must be commissioned again.
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  * @param[in]  aGroupId   The Group ID to rekey.
  *
  * @retval OT_ERROR_NONE       Successfully rekeyed the group.
- * @retval OT_ERROR_NOT_FOUND  @p aGroupId has no current PAN binding (no member has joined yet).
- * @retval OT_ERROR_NO_BUFS    The PAN ID pool has no free entry for the new PAN.
+ * @retval OT_ERROR_NOT_FOUND  No device uses @p aGroupId.
  */
 otError otCommissionerRekeyGroup(otInstance *aInstance, uint8_t aGroupId);
 
 /**
- * Disbands a group: frees its PAN binding and every member's Group Registry entry, and
- * force-detaches each currently-assigned member so it falls back to a solo PAN.
+ * Disbands a group: removes every member's registry entry, and moves each member with a Joiner entry to its own solo
+ * group, force-detaching it.
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  * @param[in]  aGroupId   The Group ID to delete.
  *
  * @retval OT_ERROR_NONE       Successfully deleted the group.
- * @retval OT_ERROR_NOT_FOUND  @p aGroupId has no current PAN binding (no member has joined yet).
+ * @retval OT_ERROR_NOT_FOUND  No device uses @p aGroupId.
  */
 otError otCommissionerDeleteGroup(otInstance *aInstance, uint8_t aGroupId);
+
+/**
+ * Sets the block of Group IDs this commissioner gives to solo devices (devices not in a group).
+ *
+ * Commissioners that may be active at the same time must use disjoint blocks. The default block is every Group ID.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aFirst     The first Group ID of the block (non-zero).
+ * @param[in]  aLast      The last Group ID of the block (at least @p aFirst).
+ *
+ * @retval OT_ERROR_NONE          Successfully set the block.
+ * @retval OT_ERROR_INVALID_ARGS  The block is not valid.
+ */
+otError otCommissionerSetSoloGroupBlock(otInstance *aInstance, uint8_t aFirst, uint8_t aLast);
+
+/**
+ * Gets the block of Group IDs this commissioner gives to solo devices.
+ *
+ * @param[in]   aInstance  A pointer to an OpenThread instance.
+ * @param[out]  aFirst     The first Group ID of the block.
+ * @param[out]  aLast      The last Group ID of the block.
+ */
+void otCommissionerGetSoloGroupBlock(otInstance *aInstance, uint8_t *aFirst, uint8_t *aLast);
 
 /**
  * Gets the Provisioning URL.

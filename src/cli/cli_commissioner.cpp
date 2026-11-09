@@ -129,11 +129,10 @@ exit:
  * @endcode
  * @cparam commissioner group add @ca{eui64} @ca{groupid}
  *   * `eui64`: IEEE EUI-64 of the device.
- *   * `groupid`: Non-zero Group ID to assign it to.
+ *   * `groupid`: Group ID (1 ... number of end-device PANs).
  * @par
- * Maps a device's EUI-64 to a group in the preconfigured Group Registry. A later
- * `commissioner joiner add` for this EUI-64 reuses the group's PAN/Network Key
- * (allocating one on the first member seen) instead of the usual round-robin PAN.
+ * Maps a device's EUI-64 to a group in the group registry. Group `g` uses the PAN
+ * `(g - 1 + epoch) mod count` of the dataset's end-device PANs, on every node.
  * @sa otCommissionerAddGroupMember
  *
  * @cli commissioner group remove
@@ -143,8 +142,8 @@ exit:
  * @endcode
  * @cparam commissioner group remove @ca{eui64}
  * @par
- * Un-maps a device from its group. It falls back to the plain per-device round-robin
- * PAN; the rest of the group is unaffected.
+ * Un-maps a device from its group. It becomes a solo device (its own group, from this
+ * commissioner's solo block); the rest of the group is unaffected.
  * @sa otCommissionerRemoveGroupMember
  *
  * @cli commissioner group rekey
@@ -154,8 +153,8 @@ exit:
  * @endcode
  * @cparam commissioner group rekey @ca{groupid}
  * @par
- * Allocates a fresh PAN/Network Key for the group and moves every current member onto
- * it, force-detaching each one that is currently attached.
+ * Gives the group's PAN a new key on every node and force-detaches its attached members.
+ * They hold the old key, so they must be commissioned again.
  * @sa otCommissionerRekeyGroup
  *
  * @cli commissioner group delete
@@ -200,6 +199,44 @@ template <> otError Commissioner::Process<Cmd("group")>(Arg aArgs[])
     {
         error = OT_ERROR_INVALID_ARGS;
     }
+
+exit:
+    return error;
+}
+/**
+ * @cli commissioner soloblock
+ * @code
+ * commissioner soloblock
+ * 1 31
+ * Done
+ * @endcode
+ * @code
+ * commissioner soloblock 32 63
+ * Done
+ * @endcode
+ * @cparam commissioner soloblock [@ca{first} @ca{last}]
+ * @par
+ * Gets or sets the block of Group IDs this commissioner gives to solo devices (devices
+ * not in a group). Commissioners that may be active at the same time must use disjoint
+ * blocks.
+ * @sa otCommissionerSetSoloGroupBlock
+ */
+template <> otError Commissioner::Process<Cmd("soloblock")>(Arg aArgs[])
+{
+    otError error = OT_ERROR_NONE;
+    uint8_t first;
+    uint8_t last;
+
+    if (aArgs[0].IsEmpty())
+    {
+        otCommissionerGetSoloGroupBlock(GetInstancePtr(), &first, &last);
+        OutputLine("%u %u", first, last);
+        ExitNow();
+    }
+
+    SuccessOrExit(error = aArgs[0].ParseAsUint8(first));
+    SuccessOrExit(error = aArgs[1].ParseAsUint8(last));
+    error = otCommissionerSetSoloGroupBlock(GetInstancePtr(), first, last);
 
 exit:
     return error;
@@ -751,8 +788,11 @@ otError Commissioner::Process(Arg aArgs[])
 #endif
         CmdEntry("id"),        CmdEntry("joiner"), CmdEntry("mgmtget"),
         CmdEntry("mgmtset"),   CmdEntry("panid"),  CmdEntry("provisioningurl"),
-        CmdEntry("sessionid"), CmdEntry("start"),  CmdEntry("state"),
-        CmdEntry("stop"),
+        CmdEntry("sessionid"),
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        CmdEntry("soloblock"),
+#endif
+        CmdEntry("start"),     CmdEntry("state"),  CmdEntry("stop"),
     };
 
 #undef CmdEntry

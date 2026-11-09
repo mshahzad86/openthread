@@ -182,10 +182,11 @@ KeyManager::KeyManager(Instance &aInstance)
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     mPanIdCount    = 0;
+    mEpoch         = 0;
     mPanIdPoolSize = 0;
     mNextPoolIndex = 0;
     ClearAllBytes(mPanIds);
-    ClearAllBytes(mPanKeyGens);
+    ClearAllBytes(mGroupKeyGens);
     ClearAllBytes(mPanKeys);
     ClearAllBytes(mPanIdPool);
 #endif
@@ -486,9 +487,23 @@ void KeyManager::UpdatePanKeyMaterial(void)
 #endif
 }
 
-void KeyManager::SetPanIds(const otPanIdList &aPanIds)
+void KeyManager::SetPanList(const otPanIdList &aPanIds, uint8_t aEpoch)
 {
-    mPanIdCount = Min<uint8_t>(aPanIds.mCount, kMaxPans);
+    uint8_t    count = Min<uint8_t>(aPanIds.mCount, kMaxPans);
+    Mac::PanId oldPanIds[kMaxPans];
+    uint8_t    oldCount = mPanIdCount;
+    uint8_t    oldEpoch = mEpoch;
+
+    if ((count == mPanIdCount) && (aEpoch == mEpoch) &&
+        (memcmp(mPanIds, aPanIds.mPanIds, count * sizeof(Mac::PanId)) == 0))
+    {
+        ExitNow();
+    }
+
+    memcpy(oldPanIds, mPanIds, sizeof(oldPanIds));
+
+    mPanIdCount = count;
+    mEpoch      = aEpoch;
 
     for (uint8_t i = 0; i < mPanIdCount; i++)
     {
@@ -500,9 +515,8 @@ void KeyManager::SetPanIds(const otPanIdList &aPanIds)
         LogWarn("PAN ID list truncated to %u entries", mPanIdCount);
     }
 
-    // A PAN's key generation belongs to the group using it, which is
-    // set again by the registry; start from generation 0.
-    ClearAllBytes(mPanKeyGens);
+    LogMultiPan("PAN list: %u PANs, epoch %u", mPanIdCount, mEpoch);
+
     DerivePanKeys();
 
     // Only the per-PAN key map changes. The router's own keys are not
@@ -510,34 +524,131 @@ void KeyManager::SetPanIds(const otPanIdList &aPanIds)
     CheckForKeyRotation();
     UpdatePanKeyMaterial();
     Get<Mac::Mac>().UpdateMultiPanIds();
+
+#if OPENTHREAD_FTD
+    MoveChildrenToNewPanList(oldPanIds, oldCount, oldEpoch);
+#endif
+
+exit:
+    return;
 }
 
-Error KeyManager::SetPanKeyGeneration(Mac::PanId aPanId, uint8_t aGen)
+#if OPENTHREAD_FTD
+void KeyManager::MoveChildrenToNewPanList(const Mac::PanId *aOldPanIds, uint8_t aOldCount, uint8_t aOldEpoch)
 {
-    Error   error = kErrorNotFound;
-    uint8_t index;
+    // A group keeps its Group ID when the PAN list or the epoch
+    // changes, but may move to another PAN. Its children (told the
+    // same thing through their per-PAN Pending Dataset) move with it.
 
-    for (index = 0; index < mPanIdCount; index++)
+    for (Child &child : Get<ChildTable>().Iterate(Child::kInStateAnyExceptInvalid))
     {
-        if (mPanIds[index] == aPanId)
+        Mac::PanId newPanId = 0;
+        uint8_t    groupId  = kUnboundGroupId;
+
+        for (uint8_t i = 0; i < aOldCount; i++)
         {
-            error = kErrorNone;
+            if (aOldPanIds[i] == child.GetPanId())
+            {
+                groupId = static_cast<uint8_t>(((i + aOldCount - (aOldEpoch % aOldCount)) % aOldCount) + 1);
+                break;
+            }
+        }
+
+        if (groupId == kUnboundGroupId)
+        {
+            // PAN0 (infrastructure) or unknown: unchanged.
+            continue;
+        }
+
+        IgnoreError(GetPanIdForGroup(groupId, newPanId));
+
+        if (newPanId != child.GetPanId())
+        {
+            LogMultiPan("Child 0x%04x (group %u) moves from PAN 0x%04x to 0x%04x", child.GetRloc16(), groupId,
+                        child.GetPanId(), newPanId);
+            child.SetPanId(newPanId);
+
+            if (child.IsStateValid())
+            {
+                IgnoreError(Get<ChildTable>().StoreChild(child));
+            }
+        }
+    }
+}
+#endif
+
+uint8_t KeyManager::GetGroupIdForIndex(uint8_t aIndex) const
+{
+    // Inverse of `index = (groupId - 1 + epoch) mod count`.
+    return static_cast<uint8_t>(((aIndex + mPanIdCount - (mEpoch % mPanIdCount)) % mPanIdCount) + 1);
+}
+
+Error KeyManager::GetPanIdForGroup(uint8_t aGroupId, Mac::PanId &aPanId) const
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= mPanIdCount), error = kErrorInvalidArgs);
+
+    aPanId = mPanIds[(aGroupId - 1 + mEpoch) % mPanIdCount];
+    VerifyOrExit(aPanId != Get<Mac::Mac>().GetPanId(), error = kErrorNotFound);
+
+exit:
+    return error;
+}
+
+uint8_t KeyManager::GetGroupIdForPan(Mac::PanId aPanId) const
+{
+    uint8_t groupId = kUnboundGroupId;
+
+    VerifyOrExit(aPanId != Get<Mac::Mac>().GetPanId());
+
+    for (uint8_t i = 0; i < mPanIdCount; i++)
+    {
+        if (mPanIds[i] == aPanId)
+        {
+            groupId = GetGroupIdForIndex(i);
             break;
         }
     }
 
-    SuccessOrExit(error);
-    VerifyOrExit(mPanKeyGens[index] != aGen);
+exit:
+    return groupId;
+}
 
-    mPanKeyGens[index] = aGen;
-    LogMultiPan("PAN 0x%04x: key generation %u", aPanId, aGen);
+void KeyManager::SetGroupKeyGeneration(uint8_t aGroupId, uint8_t aGen)
+{
+    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= kMaxPans));
+    VerifyOrExit(mGroupKeyGens[aGroupId] != aGen);
+
+    mGroupKeyGens[aGroupId] = aGen;
+    LogMultiPan("Group %u: key generation %u", aGroupId, aGen);
 
     DerivePanKeys();
     UpdatePanKeyMaterial();
     BuildPanIdPool();
 
 exit:
-    return error;
+    return;
+}
+
+void KeyManager::SetGroupKeyGenerations(const uint8_t *aGens)
+{
+    VerifyOrExit(memcmp(&mGroupKeyGens[1], &aGens[1], kMaxPans) != 0);
+
+    memcpy(&mGroupKeyGens[1], &aGens[1], kMaxPans);
+    LogMultiPan("Group key generations updated");
+
+    DerivePanKeys();
+    UpdatePanKeyMaterial();
+    BuildPanIdPool();
+
+exit:
+    return;
+}
+
+uint8_t KeyManager::GetGroupKeyGeneration(uint8_t aGroupId) const
+{
+    return ((aGroupId != kUnboundGroupId) && (aGroupId <= kMaxPans)) ? mGroupKeyGens[aGroupId] : 0;
 }
 
 void KeyManager::GetNetworkKeyAsCryptoKey(Crypto::Key &aKey) const
@@ -571,7 +682,7 @@ void KeyManager::DerivePanKeys(void)
 
     for (uint8_t i = 0; i < mPanIdCount; i++)
     {
-        DerivePanKey(networkKey, mPanIds[i], mPanKeyGens[i], mPanKeys[i]);
+        DerivePanKey(networkKey, mPanIds[i], mGroupKeyGens[GetGroupIdForIndex(i)], mPanKeys[i]);
     }
 
     for (uint8_t i = mPanIdCount; i < kMaxPans; i++)
@@ -665,7 +776,6 @@ void KeyManager::BuildPanIdPool(void)
 
         entry.mPanId = mPanIds[i];
         memcpy(entry.mNetworkKey, mPanKeys[i].m8, NetworkKey::kSize);
-        entry.mGroupId = kUnboundGroupId;
         mPanIdPoolSize++;
     }
 
@@ -677,59 +787,56 @@ void KeyManager::BuildPanIdPool(void)
     LogMultiPan("PanIdPool built: %u entries (router PAN 0x%04x excluded)", mPanIdPoolSize, ownPanId);
 }
 
-const PanIdAssignment *KeyManager::FindGroupBinding(uint8_t aGroupId) const
-{
-    return ot::FindGroupBinding(mPanIdPool, mPanIdPoolSize, aGroupId);
-}
-
-Error KeyManager::BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId)
-{
-    Error error = kErrorNotFound;
-
-    for (uint8_t i = 0; i < mPanIdPoolSize; i++)
-    {
-        if (mPanIdPool[i].mPanId == aPanId)
-        {
-            mPanIdPool[i].mGroupId = aGroupId;
-            error                  = kErrorNone;
-            break;
-        }
-    }
-
-    return error;
-}
-
 Error KeyManager::GetEndDeviceDatasetPanAndKey(const MeshCoP::Dataset &aDataset,
                                                bool                    aIsPending,
                                                Mac::PanId             &aPanId,
                                                NetworkKey             &aKey) const
 {
-    Error                  error = kErrorNone;
+    // For the Active Dataset: the child's current PAN and its key. For
+    // the Pending Dataset: the PAN its group will be on, and that PAN's
+    // key, once the Pending Dataset is applied (new PAN list or epoch,
+    // new network key), so the child moves with everyone else.
+
+    Error                  error   = kErrorNone;
+    uint8_t                groupId = GetGroupIdForPan(aPanId);
     const PanIdAssignment *assignment;
+    otPanIdList            panIds;
+    uint8_t                epoch;
+    Mac::PanId             ownPanId;
     NetworkKey             datasetKey;
-    NetworkKey             networkKey;
+    Crypto::Key            ikm;
 
     assignment = FindPanIdAssignment(mPanIdPool, mPanIdPoolSize, aPanId);
-    VerifyOrExit(assignment != nullptr, error = kErrorNotFound);
+    VerifyOrExit((assignment != nullptr) && (groupId != kUnboundGroupId), error = kErrorNotFound);
 
     memcpy(aKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
 
-    if (aIsPending && (aDataset.Read<MeshCoP::NetworkKeyTlv>(datasetKey) == kErrorNone))
+    VerifyOrExit(aIsPending);
+
+    // The group's PAN in the Pending Dataset.
+    VerifyOrExit(aDataset.ReadMultiPanList(panIds, epoch) == kErrorNone, error = kErrorNotFound);
+    VerifyOrExit((panIds.mCount > 0) && (panIds.mCount <= kMaxPans) && (groupId <= panIds.mCount),
+                 error = kErrorNotFound);
+    aPanId = panIds.mPanIds[(groupId - 1 + epoch) % panIds.mCount];
+
+    if (aDataset.Read<MeshCoP::PanIdTlv>(ownPanId) != kErrorNone)
     {
-        GetNetworkKey(networkKey);
-
-        if (datasetKey != networkKey)
-        {
-            // The Pending Dataset changes the network key: the PAN key
-            // in the child's copy is the one derived from the new key,
-            // so the child switches with everyone else.
-            Crypto::Key newKey;
-            int16_t     index = FindKeyedPanIndex(aPanId);
-
-            newKey.Set(datasetKey.m8, NetworkKey::kSize);
-            DerivePanKey(newKey, aPanId, (index >= 0) ? mPanKeyGens[index] : 0, aKey);
-        }
+        ownPanId = Get<Mac::Mac>().GetPanId();
     }
+
+    VerifyOrExit(aPanId != ownPanId, error = kErrorNotFound);
+
+    // Its key, from the Pending Dataset's network key.
+    if (aDataset.Read<MeshCoP::NetworkKeyTlv>(datasetKey) == kErrorNone)
+    {
+        ikm.Set(datasetKey.m8, NetworkKey::kSize);
+    }
+    else
+    {
+        GetNetworkKeyAsCryptoKey(ikm);
+    }
+
+    DerivePanKey(ikm, aPanId, mGroupKeyGens[groupId], aKey);
 
 exit:
     return error;
@@ -738,6 +845,7 @@ exit:
 void KeyManager::RemoveMultiPanTlvs(MeshCoP::Dataset &aDataset)
 {
     aDataset.RemoveTlv(MeshCoP::Tlv::kPanIds);
+    aDataset.RemoveTlv(MeshCoP::Tlv::kMultiPanConfig);
 }
 
 #if OPENTHREAD_FTD
@@ -760,7 +868,7 @@ const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved
             }
         }
 
-        inUse = inUse || (candidate.mGroupId != kUnboundGroupId) ||
+        inUse = inUse || Get<MultiPan::Registry>().IsGroupInUse(GetGroupIdForPan(candidate.mPanId)) ||
                 ((aIsReserved != nullptr) && aIsReserved(aContext, candidate.mPanId));
 
         if (!inUse)

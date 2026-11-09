@@ -171,9 +171,6 @@ exit:
 Error DatasetManager::ApplyConfiguration(const Dataset &aDataset) const
 {
     Error error = kErrorNone;
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    bool hasPanIds = false;
-#endif
 
     SuccessOrExit(error = aDataset.ValidateTlvs());
 
@@ -206,13 +203,6 @@ Error DatasetManager::ApplyConfiguration(const Dataset &aDataset) const
             Get<KeyManager>().SetNetworkKey(cur->ReadValueAs<NetworkKeyTlv>());
             break;
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        case Tlv::kPanIds:
-            Get<KeyManager>().SetPanIds(cur->ReadValueAs<PanIdsTlv>());
-            hasPanIds = true;
-            break;
-#endif
-
 #if OPENTHREAD_FTD
         case Tlv::kPskc:
             Get<KeyManager>().SetPskc(cur->ReadValueAs<PskcTlv>());
@@ -233,17 +223,18 @@ Error DatasetManager::ApplyConfiguration(const Dataset &aDataset) const
     }
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    if (!hasPanIds && (Get<KeyManager>().GetPanIdCount() > 0))
     {
-        // The PAN ID list was removed from the dataset.
-        otPanIdList emptyList;
+        // The end-device PAN list (a range, or the PAN ID list) and the
+        // group mapping epoch. No Multi-PAN TLV means no list.
+        otPanIdList panIds;
+        uint8_t     epoch;
 
-        ClearAllBytes(emptyList);
-        Get<KeyManager>().SetPanIds(emptyList);
+        IgnoreError(aDataset.ReadMultiPanList(panIds, epoch));
+        Get<KeyManager>().SetPanList(panIds, epoch);
     }
 
     // The pool depends on the PAN ID, the Network Key and the PAN
-    // lists, so it is built after every TLV is applied.
+    // list, so it is built after every TLV is applied.
     Get<KeyManager>().BuildPanIdPool();
 #endif
 

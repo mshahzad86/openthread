@@ -58,8 +58,7 @@ namespace ot {
 static constexpr uint8_t kNetworkKeySize = 16; ///< Size of a Network Key in a pool entry (bytes).
 
 /**
- * Reserved Group ID meaning "unbound / available for round-robin", i.e. a pool entry that no Commissioner Group
- * Registry mapping currently claims. Group IDs given to the Commissioner's group commands must be non-zero.
+ * Reserved Group ID meaning "no group". Valid Group IDs are 1 ... number of end-device PANs.
  */
 static constexpr uint8_t kUnboundGroupId = 0;
 
@@ -70,7 +69,6 @@ struct PanIdAssignment
 {
     uint16_t mPanId;                       ///< The PAN ID.
     uint8_t  mNetworkKey[kNetworkKeySize]; ///< The Network Key of the PAN.
-    uint8_t  mGroupId;                     ///< `kUnboundGroupId` unless bound to a Commissioner group.
 };
 
 /**

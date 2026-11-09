@@ -256,6 +256,7 @@ set(COMMON_SOURCES
     thread/mle_types.cpp
     thread/mlr_manager.cpp
     thread/mlr_types.cpp
+    thread/multi_pan_registry.cpp
     thread/neighbor.cpp
     thread/neighbor_table.cpp
     thread/net_diag.cpp

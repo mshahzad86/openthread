@@ -246,61 +246,86 @@ public:
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     /**
-     * Sentinel `Joiner::mAssignedPanId` value meaning "no group-assigned PAN - use the
-     * existing per-device round-robin allocator instead".
+     * Sentinel PAN ID value meaning "no assigned PAN" (a joiner with no EUI-64, which has no
+     * group, or a group with no end-device PAN).
      */
     static constexpr uint16_t kNoAssignedPanId = 0xffff;
 
     /**
-     * Maps a device's EUI-64 to a Group ID in the preconfigured Group Registry.
+     * Maps a device's EUI-64 to a Group ID in the group registry.
      *
-     * If the device already has a Joiner entry (added via AddJoiner()) whose resolved PAN
-     * changes as a result, that Joiner is force-detached (see RemoveNeighbor()) so it
-     * rejoins on the new PAN.
+     * Group `g` uses the PAN calculated from the dataset (`KeyManager::GetPanIdForGroup()`), so every node maps it to
+     * the same PAN. If the device already has a Joiner entry whose PAN changes as a result, that Joiner is
+     * force-detached so it rejoins on the new PAN.
      *
      * @param[in]  aEui64    The device's IEEE EUI-64.
-     * @param[in]  aGroupId  The Group ID to associate with @p aEui64. Must be non-zero.
+     * @param[in]  aGroupId  The Group ID (1 ... number of end-device PANs).
      *
      * @retval kErrorNone          Successfully added (or updated) the mapping.
-     * @retval kErrorInvalidArgs   @p aGroupId is the reserved "no group" value (0).
-     * @retval kErrorNoBufs        No space left in the Group Registry.
+     * @retval kErrorInvalidArgs   @p aGroupId is not a valid Group ID.
+     * @retval kErrorAlready       @p aGroupId is the solo group of another device.
+     * @retval kErrorNoBufs        No space left in the group registry.
      */
     Error AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroupId);
 
     /**
-     * Un-maps a device from its group, per §11.1 of the group-PAN design: the device falls
-     * back to the plain per-device round-robin allocator, the way an EUI-64 with no registry
-     * entry always has. The rest of the group keeps its existing PAN/Network Key.
+     * Removes a device from its group. The device becomes a solo device (a group of one, with its own Group ID from
+     * this commissioner's solo block) the next time it is resolved. The rest of the group keeps its PAN and key.
      *
      * @param[in]  aEui64  The device's IEEE EUI-64.
      *
      * @retval kErrorNone       Successfully removed the mapping.
-     * @retval kErrorNotFound   @p aEui64 has no Group Registry entry.
+     * @retval kErrorNotFound   @p aEui64 has no group registry entry.
      */
     Error RemoveGroupMember(const Mac::ExtAddress &aEui64);
 
     /**
-     * Rekeys a group: allocates a fresh PAN/Network Key and moves every current member of
-     * @p aGroupId onto it, force-detaching each one that is currently attached.
+     * Rekeys a group: bumps its key generation, which gives its PAN a new key on every node, and force-detaches each
+     * member that is attached here. The members hold the old key, so they must be commissioned again.
      *
      * @param[in]  aGroupId  The Group ID to rekey.
      *
      * @retval kErrorNone       Successfully rekeyed the group.
-     * @retval kErrorNotFound   @p aGroupId has no current PAN binding (no member has joined yet).
-     * @retval kErrorNoBufs     The PAN ID pool has no free entry for the new PAN.
+     * @retval kErrorNotFound   No device uses @p aGroupId.
      */
     Error RekeyGroup(uint8_t aGroupId);
 
     /**
-     * Disbands a group: frees its PAN binding and every member's Group Registry entry, and
-     * force-detaches each currently-assigned member so it falls back to a solo PAN.
+     * Disbands a group: removes every member's group registry entry (which bumps the group's key generation) and
+     * moves each member with a Joiner entry to its own solo group, force-detaching it.
      *
      * @param[in]  aGroupId  The Group ID to delete.
      *
      * @retval kErrorNone       Successfully deleted the group.
-     * @retval kErrorNotFound   @p aGroupId has no current PAN binding (no member has joined yet).
+     * @retval kErrorNotFound   No device uses @p aGroupId.
      */
     Error DeleteGroup(uint8_t aGroupId);
+
+    /**
+     * Sets the block of Group IDs this commissioner gives to solo devices.
+     *
+     * Commissioners that may be active at the same time (e.g. in two partitions) must use disjoint blocks, so their
+     * solo devices never share a Group ID. The default block is every Group ID.
+     *
+     * @param[in] aFirst  The first Group ID of the block (non-zero).
+     * @param[in] aLast   The last Group ID of the block (at least @p aFirst).
+     *
+     * @retval kErrorNone         Successfully set the block.
+     * @retval kErrorInvalidArgs  The block is not valid.
+     */
+    Error SetSoloGroupBlock(uint8_t aFirst, uint8_t aLast);
+
+    /**
+     * Gets the block of Group IDs this commissioner gives to solo devices.
+     *
+     * @param[out] aFirst  The first Group ID of the block.
+     * @param[out] aLast   The last Group ID of the block.
+     */
+    void GetSoloGroupBlock(uint8_t &aFirst, uint8_t &aLast) const
+    {
+        aFirst = mSoloGroupFirst;
+        aLast  = mSoloGroupLast;
+    }
 
     /**
      * Returns the PAN ID the Joiner Router should advertise in the next Discovery Response.
@@ -334,8 +359,8 @@ public:
     bool IsPanReserved(uint16_t aPanId) const;
 
     /**
-     * Allocates the next free PAN pool entry, skipping PANs used by attached children, bound to
-     * a group, or reserved by a Joiner entry.
+     * Allocates the next free PAN pool entry (for joiners with no EUI-64), skipping PANs used by
+     * attached children, by a registered group, or reserved by a Joiner entry.
      *
      * @returns The allocated pool entry, or `nullptr` if the pool is exhausted.
      */
@@ -521,7 +546,7 @@ private:
         JoinerPskd mPskd;
         Type       mType;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        uint16_t        mAssignedPanId;       // PAN decided at AddJoiner() (group or solo), else kNoAssignedPanId.
+        uint8_t         mGroupId;             // Group decided at AddJoiner() (group or solo), else kUnboundGroupId.
         Mac::ExtAddress mLastChildExtAddress; // Set once this Joiner attaches; all-zero until then.
         uint32_t        mAddSequence;         // Order of add/refresh (latest = expected joiner).
         bool            mFinalized;           // Joiner Finalize was answered; no longer the expected joiner.
@@ -531,17 +556,6 @@ private:
     };
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // EUI-64 -> Group ID mapping - the preconfigured "Group Registry" (design doc §4.1).
-    // Kept separate from `mJoiners[]`: "who's allowed to join with what credential" vs.
-    // "which group they're pre-assigned to" are independently managed.
-    struct GroupMembership
-    {
-        Mac::ExtAddress mEui64;
-        uint8_t         mGroupId; // kUnboundGroupId means this slot is unused
-    };
-
-    static constexpr uint16_t kMaxGroupEntries = 32;
-
     static bool IsPanReservedCallback(const void *aContext, uint16_t aPanId);
 #endif
 
@@ -560,14 +574,15 @@ private:
     void  RemoveJoiner(Joiner &aJoiner, uint32_t aDelay);
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    GroupMembership *FindGroupMembership(const Mac::ExtAddress &aEui64);
-    GroupMembership *GetUnusedGroupMembership(void);
-    uint8_t          FindGroupId(const Mac::ExtAddress &aEui64) const;
+    // The PAN of the joiner's group, or `kNoAssignedPanId` (no group, or no PAN for it).
+    uint16_t GetAssignedPanId(const Joiner &aJoiner) const;
 
-    // Resolves (and stores on `aJoiner`) the PAN ID a just-(re)added EUI-64 Joiner should
-    // use: its group's bound PAN (allocating one if this is the group's first member), or
-    // `kNoAssignedPanId` if it's not in the Group Registry (today's round-robin fallback,
-    // unchanged). Force-detaches `aJoiner` if it was already assigned a *different* PAN.
+    // Picks a free Group ID from this commissioner's solo block.
+    Error AllocateSoloGroupId(uint8_t &aGroupId) const;
+
+    // Resolves (and stores on `aJoiner`) the group a just-(re)added EUI-64 Joiner uses: its
+    // registry group, else a new solo group written to the registry. Force-detaches `aJoiner`
+    // if this changes its PAN.
     Error ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &aEui64);
 
     // Checks that the PAN the joiner is actually on is its assigned PAN, and records it.
@@ -622,9 +637,10 @@ private:
 
     Joiner mJoiners[kMaxJoinerEntries];
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    GroupMembership mGroupRegistry[kMaxGroupEntries];
-    uint32_t        mAddSequenceCounter;
-    uint16_t        mActiveJoinerPanId; // PAN the active joiner's frames arrive on.
+    uint32_t mAddSequenceCounter;
+    uint16_t mActiveJoinerPanId; // PAN the active joiner's frames arrive on.
+    uint8_t  mSoloGroupFirst;    // Block of Group IDs given to solo devices.
+    uint8_t  mSoloGroupLast;
 #endif
     Joiner                         *mActiveJoiner;
     Ip6::InterfaceIdentifier        mJoinerIid;

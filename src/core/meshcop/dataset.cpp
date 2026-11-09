@@ -115,11 +115,77 @@ Error Dataset::ValidateTlvs(void) const
         VerifyOrExit(Tlv::FindTlv(mTlvs, validatedLength, tlv->GetType()) == nullptr);
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    {
+        // The end-device PANs must be valid PAN IDs, and must never
+        // include the network's own PAN (PAN0): that PAN and its key
+        // are for infrastructure routers only.
+
+        otPanIdList panIds;
+        uint8_t     epoch;
+        uint16_t    panId;
+
+        if (ReadMultiPanList(panIds, epoch) == kErrorNone)
+        {
+            VerifyOrExit(panIds.mCount <= OT_MAX_PAN_IDS);
+
+            for (uint8_t i = 0; i < panIds.mCount; i++)
+            {
+                VerifyOrExit(panIds.mPanIds[i] != Mac::kPanIdBroadcast);
+
+                if (Read<PanIdTlv>(panId) == kErrorNone)
+                {
+                    VerifyOrExit(panIds.mPanIds[i] != panId);
+                }
+            }
+        }
+    }
+#endif
+
     error = kErrorNone;
 
 exit:
     return error;
 }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+Error Dataset::ReadMultiPanList(otPanIdList &aPanIds, uint8_t &aEpoch) const
+{
+    Error               error = kErrorNotFound;
+    MultiPanConfigValue configValue;
+    otMultiPanConfig    config;
+
+    ClearAllBytes(aPanIds);
+    ClearAllBytes(config);
+    aEpoch = 0;
+
+    if (Read<MultiPanConfigTlv>(configValue) == kErrorNone)
+    {
+        configValue.CopyTo(config);
+        aEpoch = config.mEpoch;
+        error  = kErrorNone;
+    }
+
+    if (config.mPanCount > 0)
+    {
+        // Out-of-range values make the list invalid (`ValidateTlvs()`).
+        aPanIds.mCount = Min<uint8_t>(config.mPanCount, OT_MAX_PAN_IDS + 1);
+
+        for (uint8_t i = 0; i < Min<uint8_t>(aPanIds.mCount, OT_MAX_PAN_IDS); i++)
+        {
+            uint32_t panId = static_cast<uint32_t>(config.mPanBase) + i;
+
+            aPanIds.mPanIds[i] = (panId < Mac::kPanIdBroadcast) ? static_cast<uint16_t>(panId) : Mac::kPanIdBroadcast;
+        }
+    }
+    else if (Read<PanIdsTlv>(aPanIds) == kErrorNone)
+    {
+        error = kErrorNone;
+    }
+
+    return error;
+}
+#endif
 
 bool Dataset::IsTlvValid(const Tlv &aTlv)
 {
@@ -153,6 +219,9 @@ bool Dataset::IsTlvValid(const Tlv &aTlv)
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     case Tlv::kPanIds:
         minLength = sizeof(PanIdsTlv::ValueType);
+        break;
+    case Tlv::kMultiPanConfig:
+        minLength = sizeof(MultiPanConfigTlv::ValueType);
         break;
 #endif
     case Tlv::kExtendedPanId:
@@ -310,6 +379,10 @@ void Dataset::ConvertTo(Info &aDatasetInfo) const
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         case Tlv::kPanIds:
             aDatasetInfo.Set<kPanIds>(cur->ReadValueAs<PanIdsTlv>());
+            break;
+
+        case Tlv::kMultiPanConfig:
+            cur->ReadValueAs<MultiPanConfigTlv>().CopyTo(aDatasetInfo.Update<kMultiPanConfig>());
             break;
 #endif
 
@@ -514,6 +587,14 @@ Error Dataset::WriteTlvsFrom(const Dataset::Info &aDatasetInfo)
     if (aDatasetInfo.IsPresent<kPanIds>())
     {
         SuccessOrExit(error = Write<PanIdsTlv>(aDatasetInfo.Get<kPanIds>()));
+    }
+
+    if (aDatasetInfo.IsPresent<kMultiPanConfig>())
+    {
+        MultiPanConfigValue value;
+
+        value.SetFrom(aDatasetInfo.Get<kMultiPanConfig>());
+        SuccessOrExit(error = Write<MultiPanConfigTlv>(value));
     }
 
     // There is no PAN Key list: the key of each listed PAN is derived

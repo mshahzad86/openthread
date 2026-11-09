@@ -561,27 +561,78 @@ public:
     static constexpr uint8_t kMaxPans = OPENTHREAD_CONFIG_MULTI_PAN_MAX_PANS;
 
     /**
-     * Sets the Multi-PAN PAN ID list (from the Operational Dataset).
+     * Sets the Multi-PAN end-device PAN list and group mapping epoch (from the Operational Dataset).
      *
-     * The Network Key of every listed PAN is derived from the network key (see `DerivePanKey()`).
+     * The Network Key of every listed PAN is derived from the network key (see `DerivePanKey()`). Group `g`
+     * (1 ... `GetMaxGroupId()`) uses PAN `(g - 1 + epoch) mod count` of the list, so every node that has the same
+     * dataset maps a group to the same PAN. On an FTD, a child whose group moves to another PAN (new list or epoch)
+     * is moved with it.
      *
-     * @param[in] aPanIds  The PAN ID list.
+     * @param[in] aPanIds  The PAN list.
+     * @param[in] aEpoch   The group mapping epoch.
      */
-    void SetPanIds(const otPanIdList &aPanIds);
+    void SetPanList(const otPanIdList &aPanIds, uint8_t aEpoch);
 
     /**
-     * Sets the key generation of a listed PAN, and derives its key again if it changed.
+     * Gets the group mapping epoch.
      *
-     * The key generation of a PAN is the `groupKeyGen` of the group that uses it (zero by default). Bumping it gives
-     * the PAN a new key.
-     *
-     * @param[in] aPanId  The PAN ID (must be in the PAN ID list).
-     * @param[in] aGen    The key generation.
-     *
-     * @retval kErrorNone      Successfully set the key generation.
-     * @retval kErrorNotFound  @p aPanId is not in the PAN ID list.
+     * @returns The epoch.
      */
-    Error SetPanKeyGeneration(Mac::PanId aPanId, uint8_t aGen);
+    uint8_t GetEpoch(void) const { return mEpoch; }
+
+    /**
+     * Gets the largest valid Group ID (the number of end-device PANs). Valid Group IDs are 1 ... this value.
+     *
+     * @returns The largest valid Group ID (zero if there is no PAN list).
+     */
+    uint8_t GetMaxGroupId(void) const { return mPanIdCount; }
+
+    /**
+     * Gets the PAN a group uses.
+     *
+     * @param[in]  aGroupId  The Group ID.
+     * @param[out] aPanId    The group's PAN ID.
+     *
+     * @retval kErrorNone         Successfully found the PAN.
+     * @retval kErrorInvalidArgs  @p aGroupId is not a valid Group ID.
+     * @retval kErrorNotFound     The group's PAN is the router's own PAN (PAN0), which end devices never use.
+     */
+    Error GetPanIdForGroup(uint8_t aGroupId, Mac::PanId &aPanId) const;
+
+    /**
+     * Gets the group that uses a PAN.
+     *
+     * @param[in] aPanId  The PAN ID.
+     *
+     * @returns The Group ID, or `kUnboundGroupId` if @p aPanId is not an end-device PAN.
+     */
+    uint8_t GetGroupIdForPan(Mac::PanId aPanId) const;
+
+    /**
+     * Sets the key generation of a group, and derives the key of its PAN again if it changed.
+     *
+     * The key generation (`groupKeyGen`) comes from the group registry. Bumping it gives the group's PAN a new key.
+     *
+     * @param[in] aGroupId  The Group ID (1 ... `kMaxPans`).
+     * @param[in] aGen      The key generation.
+     */
+    void SetGroupKeyGeneration(uint8_t aGroupId, uint8_t aGen);
+
+    /**
+     * Sets the key generation of every group at once, and derives the PAN keys again if any changed.
+     *
+     * @param[in] aGens  The key generations, indexed by Group ID (entry 0 is unused); `kMaxPans + 1` entries.
+     */
+    void SetGroupKeyGenerations(const uint8_t *aGens);
+
+    /**
+     * Gets the key generation of a group.
+     *
+     * @param[in] aGroupId  The Group ID.
+     *
+     * @returns The key generation (zero for an invalid Group ID).
+     */
+    uint8_t GetGroupKeyGeneration(uint8_t aGroupId) const;
 
     /**
      * Derives the Network Key of an end-device PAN.
@@ -692,26 +743,6 @@ public:
     uint8_t GetPanIdPoolSize(void) const { return mPanIdPoolSize; }
 
     /**
-     * Finds the PAN ID pool entry already bound to a Commissioner group, if any.
-     *
-     * @param[in] aGroupId  The Commissioner Group ID to look up.
-     *
-     * @returns A pointer to the bound pool entry, or `nullptr` if no entry is bound to @p aGroupId.
-     */
-    const PanIdAssignment *FindGroupBinding(uint8_t aGroupId) const;
-
-    /**
-     * Tags (or untags, with `kUnboundGroupId`) a pool entry with a Commissioner Group ID.
-     *
-     * @param[in] aPanId    The PAN ID of the pool entry to tag.
-     * @param[in] aGroupId  The Group ID to bind, or `kUnboundGroupId` to free the entry.
-     *
-     * @retval kErrorNone      Successfully updated the entry's Group ID tag.
-     * @retval kErrorNotFound  No pool entry has PAN ID @p aPanId.
-     */
-    Error BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId);
-
-    /**
      * Determines the PAN ID and Network Key an end device on a given PAN must find in a copy of an Active or Pending
      * Dataset (Multi-PAN).
      *
@@ -737,9 +768,9 @@ public:
 
 #if OPENTHREAD_FTD
     /**
-     * Allocates the next free PAN pool entry, round-robin.
+     * Allocates the next free PAN pool entry, round-robin (only used for joiners with no EUI-64, which have no group).
      *
-     * A candidate is skipped if a child is attached on it, if it is bound to a Commissioner group, or if
+     * A candidate is skipped if a child is attached on it, if its group is in use in the group registry, or if
      * @p aIsReserved reports it as reserved. A single cursor is shared by all callers, so PANs are not handed out
      * twice in a row.
      *
@@ -796,6 +827,10 @@ private:
     int16_t FindKeyedPanIndex(Mac::PanId aPanId) const;
     void    DerivePanKeys(void);
     void    GetNetworkKeyAsCryptoKey(Crypto::Key &aKey) const;
+    uint8_t GetGroupIdForIndex(uint8_t aIndex) const;
+#if OPENTHREAD_FTD
+    void MoveChildrenToNewPanList(const Mac::PanId *aOldPanIds, uint8_t aOldCount, uint8_t aOldEpoch);
+#endif
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
@@ -833,11 +868,13 @@ private:
     Mle::KeyMaterial mTemporaryMleKey;
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // Multi-PAN: PAN ID list from the dataset. `mPanKeys[i]` is the key of `mPanIds[i]`, derived from the network
-    // key and `mPanKeyGens[i]` (`DerivePanKeys()`). The router's own PAN always uses `mNetworkKey`.
+    // Multi-PAN: end-device PAN list from the dataset. `mPanKeys[i]` is the key of `mPanIds[i]`, derived from the
+    // network key and the key generation of the group using it (`DerivePanKeys()`). The router's own PAN always uses
+    // `mNetworkKey`.
     uint8_t          mPanIdCount;
+    uint8_t          mEpoch;
     Mac::PanId       mPanIds[kMaxPans];
-    uint8_t          mPanKeyGens[kMaxPans];
+    uint8_t          mGroupKeyGens[kMaxPans + 1]; // Indexed by Group ID (1 ... kMaxPans).
     NetworkKey       mPanKeys[kMaxPans];
     Mle::KeyMaterial mPanMleKeys[kMaxPans];
 

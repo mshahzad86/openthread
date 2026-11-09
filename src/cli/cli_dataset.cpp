@@ -118,6 +118,12 @@ const Dataset::ComponentMapper *Dataset::LookupMapper(const char *aName) const
         },
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         {
+            "multipan",
+            &Components::mIsMultiPanConfigPresent,
+            &Dataset::OutputMultiPanConfig,
+            &Dataset::ParseMultiPanConfig,
+        },
+        {
             "panids",
             &Components::mIsPanIdsPresent,
             &Dataset::OutputPanIds,
@@ -364,6 +370,30 @@ void Dataset::OutputPanId(const otOperationalDataset &aDataset) { OutputLine("0x
  * @par
  * Gets or sets #otOperationalDataset::mPanIds.
  */
+/**
+ * @cli dataset multipan (get,set)
+ * @code
+ * dataset multipan
+ * base 0x1001 count 63 epoch 0
+ * Done
+ * @endcode
+ * @code
+ * dataset multipan 0x1001 63 0
+ * Done
+ * @endcode
+ * @cparam dataset multipan @ca{panbase} @ca{pancount} [@ca{epoch}]
+ *   * `panbase`: First end-device PAN ID.
+ *   * `pancount`: Number of end-device PANs (`panbase` ... `panbase + pancount - 1`), or 0 to use `dataset panids`.
+ *   * `epoch`: Group mapping epoch (default 0). Change it only through a Pending Dataset: it moves every group.
+ * @par
+ * Gets or sets #otOperationalDataset::mMultiPanConfig. Group `g` uses PAN number `(g - 1 + epoch) mod count`.
+ */
+void Dataset::OutputMultiPanConfig(const otOperationalDataset &aDataset)
+{
+    OutputLine("base 0x%04x count %u epoch %u", aDataset.mMultiPanConfig.mPanBase, aDataset.mMultiPanConfig.mPanCount,
+               aDataset.mMultiPanConfig.mEpoch);
+}
+
 void Dataset::OutputPanIds(const otOperationalDataset &aDataset)
 {
     if (aDataset.mComponents.mIsPanIdsPresent)
@@ -502,6 +532,25 @@ otError Dataset::ParsePanId(Arg *&aArgs, otOperationalDataset &aDataset)
 }
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+otError Dataset::ParseMultiPanConfig(Arg *&aArgs, otOperationalDataset &aDataset)
+{
+    otError error = OT_ERROR_NONE;
+
+    ClearAllBytes(aDataset.mMultiPanConfig);
+
+    SuccessOrExit(error = aArgs++->ParseAsUint16(aDataset.mMultiPanConfig.mPanBase));
+    SuccessOrExit(error = aArgs++->ParseAsUint8(aDataset.mMultiPanConfig.mPanCount));
+    VerifyOrExit(aDataset.mMultiPanConfig.mPanCount <= OT_MAX_PAN_IDS, error = OT_ERROR_INVALID_ARGS);
+
+    if (!aArgs->IsEmpty())
+    {
+        SuccessOrExit(error = aArgs++->ParseAsUint8(aDataset.mMultiPanConfig.mEpoch));
+    }
+
+exit:
+    return error;
+}
+
 otError Dataset::ParsePanIds(Arg *&aArgs, otOperationalDataset &aDataset)
 {
     otError error = OT_ERROR_NONE;
@@ -633,6 +682,7 @@ otError Dataset::Print(otOperationalDatasetTlvs &aDatasetTlvs, bool aNonsensitiv
         {"Network Name", "networkname", false},
         {"PAN ID", "panid", false},
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        {"Multi-PAN", "multipan", false},
         {"PAN IDs", "panids", false},
 #endif
         {"PSKc", "pskc", true},

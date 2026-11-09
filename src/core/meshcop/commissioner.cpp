@@ -57,9 +57,10 @@ Commissioner::Commissioner(Instance &aInstance)
 {
     ClearAllBytes(mJoiners);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    ClearAllBytes(mGroupRegistry);
     mAddSequenceCounter = 0;
     mActiveJoinerPanId  = kNoAssignedPanId;
+    mSoloGroupFirst     = 1;
+    mSoloGroupLast      = MultiPan::Registry::kMaxGroupId;
 #endif
 
     mCommissionerAloc.InitAsThreadOriginMeshLocal();
@@ -456,7 +457,7 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
     {
         // A reused slot may still carry a previous occupant's group assignment;
         // a brand-new entry always starts ungrouped.
-        joiner->mAssignedPanId = kNoAssignedPanId;
+        joiner->mGroupId = kUnboundGroupId;
         joiner->mLastChildExtAddress.Clear();
     }
 
@@ -486,8 +487,8 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     if (aEui64 != nullptr)
     {
-        // Group lookup and PAN decision (design doc §5.1, §10.2): a wildcard `*` or
-        // `JoinerDiscerner` entry has no single EUI-64 to look up, so it's left ungrouped.
+        // Group lookup and PAN decision: a wildcard `*` or `JoinerDiscerner` entry has
+        // no single EUI-64 to look up, so it's left ungrouped.
         error = ResolveJoinerPanId(*joiner, *aEui64);
 
         if (error != kErrorNone)
@@ -503,7 +504,7 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
     }
     else
     {
-        joiner->mAssignedPanId = kNoAssignedPanId;
+        joiner->mGroupId = kUnboundGroupId;
     }
 #endif
 
@@ -521,87 +522,101 @@ exit:
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
-Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &aEui64)
+uint16_t Commissioner::GetAssignedPanId(const Joiner &aJoiner) const
 {
-    // Every EUI-64 Joiner entry ends up with a concrete PAN here: the Joiner Router has to
-    // advertise it in the Discovery Response, before the joiner can be identified, and the
-    // joiner keeps whatever PAN it was told.
-    Error                  error              = kErrorNone;
-    KeyManager            &keyMgr             = Get<KeyManager>();
-    uint16_t               previousPanId      = aJoiner.mAssignedPanId;
-    bool                   wasAlreadyAssigned = (previousPanId != kNoAssignedPanId);
-    uint8_t                groupId            = FindGroupId(aEui64);
-    uint16_t               newPanId           = kNoAssignedPanId;
-    const PanIdAssignment *binding;
+    Mac::PanId panId = kNoAssignedPanId;
 
-    if (groupId != kUnboundGroupId)
+    if ((aJoiner.mGroupId == kUnboundGroupId) ||
+        (Get<KeyManager>().GetPanIdForGroup(aJoiner.mGroupId, panId) != kErrorNone))
     {
-        binding = keyMgr.FindGroupBinding(groupId);
-
-        if (binding != nullptr)
-        {
-            // Group already has a bound PAN (a prior member seeded it) - reuse it.
-            newPanId = binding->mPanId;
-        }
-        else
-        {
-            // First member of this group: allocate from the round-robin pool, then tag the
-            // chosen entry with this group.
-            const PanIdAssignment *fresh = AllocatePanId();
-
-            // Fail closed on pool exhaustion for a brand-new group (design doc §8.2),
-            // rather than silently falling back to the router's own PAN.
-            VerifyOrExit(fresh != nullptr, error = kErrorNoBufs);
-
-            IgnoreError(keyMgr.BindPanIdToGroup(fresh->mPanId, groupId));
-            newPanId = fresh->mPanId;
-        }
+        panId = kNoAssignedPanId;
     }
-    else
+
+    return panId;
+}
+
+Error Commissioner::AllocateSoloGroupId(uint8_t &aGroupId) const
+{
+    // A solo device is a group of one. Its Group ID comes from this
+    // commissioner's own block, so two commissioners (e.g. one per
+    // partition) never give the same Group ID to different devices.
+
+    Error   error = kErrorNoBufs;
+    uint8_t last  = Min(mSoloGroupLast, Get<KeyManager>().GetMaxGroupId());
+
+    for (uint16_t groupId = mSoloGroupFirst; groupId <= last; groupId++)
     {
-        // Not in the Group Registry: the device gets its own "solo" PAN, the next free one from
-        // the round-robin pool. A solo PAN already held by this entry is kept, so retries (and
-        // refreshes of PSKd/timeout) don't burn further PANs.
-        bool keepPrevious = false;
+        Mac::PanId panId;
+        bool       inUse = false;
 
-        if (wasAlreadyAssigned)
+        if (Get<MultiPan::Registry>().IsGroupInUse(static_cast<uint8_t>(groupId)) ||
+            (Get<KeyManager>().GetPanIdForGroup(static_cast<uint8_t>(groupId), panId) != kErrorNone))
         {
-            binding      = FindPanIdAssignment(keyMgr.GetPanIdPool(), keyMgr.GetPanIdPoolSize(), previousPanId);
-            keepPrevious = (binding != nullptr) && (binding->mGroupId == kUnboundGroupId);
+            continue;
+        }
 
-            for (const Joiner &other : mJoiners)
+        // A device without an EUI-64 (wildcard joiner) is on a PAN
+        // without being in the registry: skip PANs with children here.
+        for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
+        {
+            if (child.GetPanId() == panId)
             {
-                if ((&other != &aJoiner) && (other.mType != Joiner::kTypeUnused) &&
-                    (other.mAssignedPanId == previousPanId))
-                {
-                    keepPrevious = false;
-                    break;
-                }
+                inUse = true;
+                break;
             }
         }
 
-        if (keepPrevious)
+        if (!inUse && !IsPanReserved(panId))
         {
-            newPanId = previousPanId;
-        }
-        else
-        {
-            const PanIdAssignment *fresh = AllocatePanId();
-
-            // Fail closed on pool exhaustion: an end device is never put on the
-            // router's own PAN (PAN0) or given its Network Key.
-            VerifyOrExit(fresh != nullptr, error = kErrorNoBufs);
-            newPanId = fresh->mPanId;
+            aGroupId = static_cast<uint8_t>(groupId);
+            error    = kErrorNone;
+            break;
         }
     }
 
+    if (error != kErrorNone)
+    {
+        // Fail closed: an end device never falls back to PAN0.
+        LogWarn("No free solo Group ID in block %u-%u", mSoloGroupFirst, last);
+    }
+
+    return error;
+}
+
+Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &aEui64)
+{
+    // Every EUI-64 Joiner entry ends up with a group, and so a concrete
+    // PAN, here: the Joiner Router has to advertise it in the Discovery
+    // Response before the joiner can be identified, and the joiner
+    // keeps whatever PAN it was told.
+
+    Error               error         = kErrorNone;
+    MultiPan::Registry &registry      = Get<MultiPan::Registry>();
+    uint16_t            previousPanId = GetAssignedPanId(aJoiner);
+    uint8_t             groupId       = registry.FindGroupId(aEui64);
+    Mac::PanId          newPanId;
+
+    if (groupId == kUnboundGroupId)
+    {
+        // Not in the registry: a solo device. Its group is written to
+        // the registry before its PAN is ever advertised.
+        SuccessOrExit(error = AllocateSoloGroupId(groupId));
+        SuccessOrExit(error = registry.SetMember(aEui64, groupId, /* aSolo */ true));
+    }
+
+    if (Get<KeyManager>().GetPanIdForGroup(groupId, newPanId) != kErrorNone)
+    {
+        LogWarn("Group %u has no end-device PAN (PAN list too short?)", groupId);
+        ExitNow(error = kErrorNoBufs);
+    }
+
+    aJoiner.mGroupId = groupId;
+
     LogMultiPan("ResolveJoinerPanId: groupId=%u prevPan=0x%04x newPan=0x%04x", groupId, previousPanId, newPanId);
 
-    aJoiner.mAssignedPanId = newPanId;
-
-    // Requirement (c): a device that already had a *different* assigned PAN gets
-    // force-detached so it reattaches under the new one (design doc §10.2).
-    if (wasAlreadyAssigned && (newPanId != previousPanId))
+    // A device that already had a *different* PAN gets force-detached
+    // so it reattaches under the new one.
+    if ((previousPanId != kNoAssignedPanId) && (newPanId != previousPanId))
     {
         ForceDetachIfAttached(aJoiner);
     }
@@ -617,7 +632,7 @@ uint16_t Commissioner::GetExpectedJoinerPanId(void) const
 
     for (const Joiner &joiner : mJoiners)
     {
-        if ((joiner.mType == Joiner::kTypeUnused) || joiner.mFinalized || (joiner.mAssignedPanId == kNoAssignedPanId))
+        if ((joiner.mType == Joiner::kTypeUnused) || joiner.mFinalized || (GetAssignedPanId(joiner) == kNoAssignedPanId))
         {
             continue;
         }
@@ -628,7 +643,7 @@ uint16_t Commissioner::GetExpectedJoinerPanId(void) const
             continue;
         }
 
-        ambiguous = ambiguous || (expected->mAssignedPanId != joiner.mAssignedPanId);
+        ambiguous = ambiguous || (GetAssignedPanId(*expected) != GetAssignedPanId(joiner));
 
         if (joiner.mAddSequence > expected->mAddSequence)
         {
@@ -639,10 +654,10 @@ uint16_t Commissioner::GetExpectedJoinerPanId(void) const
     if (ambiguous)
     {
         LogWarn("Several pending joiners with different PANs; advertising the most recently added (0x%04x)",
-                expected->mAssignedPanId);
+                GetAssignedPanId(*expected));
     }
 
-    return (expected != nullptr) ? expected->mAssignedPanId : kNoAssignedPanId;
+    return (expected != nullptr) ? GetAssignedPanId(*expected) : kNoAssignedPanId;
 }
 
 bool Commissioner::IsPanReserved(uint16_t aPanId) const
@@ -651,7 +666,7 @@ bool Commissioner::IsPanReserved(uint16_t aPanId) const
 
     for (const Joiner &joiner : mJoiners)
     {
-        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mAssignedPanId == aPanId))
+        if ((joiner.mType != Joiner::kTypeUnused) && (GetAssignedPanId(joiner) == aPanId))
         {
             reserved = true;
             break;
@@ -682,7 +697,7 @@ void Commissioner::RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExt
 
     for (Joiner &joiner : mJoiners)
     {
-        if ((joiner.mType == Joiner::kTypeUnused) || !joiner.mFinalized || (joiner.mAssignedPanId != aPanId) ||
+        if ((joiner.mType == Joiner::kTypeUnused) || !joiner.mFinalized || (GetAssignedPanId(joiner) != aPanId) ||
             (joiner.mLastChildExtAddress != noChildAddress))
         {
             continue;
@@ -716,7 +731,7 @@ void Commissioner::ForceDetachIfAttached(Joiner &aJoiner)
             LogInfo("Force-detached previously joined child following a group PAN change");
         }
         // If not found, the device isn't currently attached - nothing to evict. It will
-        // pick up the new `mAssignedPanId` the next time it does attach.
+        // pick up its new group PAN the next time it does attach.
     }
 
     aJoiner.mLastChildExtAddress.Clear();
@@ -758,89 +773,45 @@ Error Commissioner::CheckJoinerPanId(Joiner                &aJoiner,
         ExitNow(error = kErrorSecurity);
     }
 
-    if ((aJoiner.mAssignedPanId != kNoAssignedPanId) && (actualPanId != aJoiner.mAssignedPanId))
+    if ((GetAssignedPanId(aJoiner) != kNoAssignedPanId) && (actualPanId != GetAssignedPanId(aJoiner)))
     {
         // Drop this attempt. Making this joiner the expected one means its retry will be
         // advertised the right PAN.
         aJoiner.mAddSequence = ++mAddSequenceCounter;
         LogMultiPan("PAN mismatch: joiner is assigned 0x%04x but is on 0x%04x; dropping session",
-                    aJoiner.mAssignedPanId, actualPanId);
+                    GetAssignedPanId(aJoiner), actualPanId);
         ExitNow(error = kErrorSecurity);
     }
 
     mActiveJoinerPanId = actualPanId;
-    LogMultiPan("Joiner session on PAN 0x%04x (assigned 0x%04x)", actualPanId, aJoiner.mAssignedPanId);
+    LogMultiPan("Joiner session on PAN 0x%04x (assigned 0x%04x)", actualPanId, GetAssignedPanId(aJoiner));
 
 exit:
     return error;
 }
 
-Commissioner::GroupMembership *Commissioner::FindGroupMembership(const Mac::ExtAddress &aEui64)
-{
-    GroupMembership *rval = nullptr;
-
-    for (GroupMembership &entry : mGroupRegistry)
-    {
-        if ((entry.mGroupId != kUnboundGroupId) && (entry.mEui64 == aEui64))
-        {
-            rval = &entry;
-            break;
-        }
-    }
-
-    return rval;
-}
-
-Commissioner::GroupMembership *Commissioner::GetUnusedGroupMembership(void)
-{
-    GroupMembership *rval = nullptr;
-
-    for (GroupMembership &entry : mGroupRegistry)
-    {
-        if (entry.mGroupId == kUnboundGroupId)
-        {
-            rval = &entry;
-            break;
-        }
-    }
-
-    return rval;
-}
-
-uint8_t Commissioner::FindGroupId(const Mac::ExtAddress &aEui64) const
-{
-    uint8_t groupId = kUnboundGroupId;
-
-    for (const GroupMembership &entry : mGroupRegistry)
-    {
-        if ((entry.mGroupId != kUnboundGroupId) && (entry.mEui64 == aEui64))
-        {
-            groupId = entry.mGroupId;
-            break;
-        }
-    }
-
-    return groupId;
-}
-
 Error Commissioner::AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroupId)
 {
-    Error            error = kErrorNone;
-    GroupMembership *entry;
+    Error               error    = kErrorNone;
+    MultiPan::Registry &registry = Get<MultiPan::Registry>();
+    Joiner             *joiner;
 
-    VerifyOrExit(aGroupId != kUnboundGroupId, error = kErrorInvalidArgs);
+    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= Get<KeyManager>().GetMaxGroupId()),
+                 error = kErrorInvalidArgs);
 
-    entry = FindGroupMembership(aEui64);
+    // A solo device's Group ID is its alone.
+    VerifyOrExit(!registry.IsSoloGroupOfAnother(aGroupId, aEui64), error = kErrorAlready);
 
-    if (entry == nullptr)
+    SuccessOrExit(error = registry.SetMember(aEui64, aGroupId, /* aSolo */ false));
+
+    // A device that already has a Joiner entry moves to the group's PAN
+    // (force-detached if its PAN changes).
+    joiner = FindJoinerEntry(&aEui64);
+
+    if (joiner != nullptr)
     {
-        entry = GetUnusedGroupMembership();
+        IgnoreError(ResolveJoinerPanId(*joiner, aEui64));
     }
-
-    VerifyOrExit(entry != nullptr, error = kErrorNoBufs);
-
-    entry->mEui64   = aEui64;
-    entry->mGroupId = aGroupId;
 
 exit:
     return error;
@@ -848,17 +819,14 @@ exit:
 
 Error Commissioner::RemoveGroupMember(const Mac::ExtAddress &aEui64)
 {
-    Error            error = kErrorNone;
-    GroupMembership *entry = FindGroupMembership(aEui64);
-    Joiner          *joiner;
+    Error   error = kErrorNone;
+    Joiner *joiner;
 
-    VerifyOrExit(entry != nullptr, error = kErrorNotFound);
+    SuccessOrExit(error = Get<MultiPan::Registry>().RemoveMember(aEui64));
 
-    entry->mGroupId = kUnboundGroupId;
-
-    // If this EUI-64 already has a Joiner entry, re-resolve its PAN the same way
-    // AddJoiner() would for an EUI-64 with no registry entry, force-detaching it if that
-    // actually changes its PAN (design doc §11.1).
+    // A device that has a Joiner entry becomes a solo device, the same
+    // as an EUI-64 that was never grouped (force-detached if its PAN
+    // changes).
     joiner = FindJoinerEntry(&aEui64);
 
     if (joiner != nullptr)
@@ -872,32 +840,62 @@ exit:
 
 Error Commissioner::RekeyGroup(uint8_t aGroupId)
 {
-    Error                  error  = kErrorNone;
-    KeyManager            &keyMgr = Get<KeyManager>();
-    const PanIdAssignment *oldBinding;
-    uint16_t               oldPanId;
-    const PanIdAssignment *fresh;
+    Error      error = kErrorNone;
+    Mac::PanId panId = kNoAssignedPanId;
 
-    VerifyOrExit(aGroupId != kUnboundGroupId, error = kErrorInvalidArgs);
+    IgnoreError(Get<KeyManager>().GetPanIdForGroup(aGroupId, panId));
 
-    oldBinding = keyMgr.FindGroupBinding(aGroupId);
-    VerifyOrExit(oldBinding != nullptr, error = kErrorNotFound);
-    oldPanId = oldBinding->mPanId;
+    // The group's PAN gets a new key on every node. Its members still
+    // hold the old key: they can't stay attached, and must be
+    // commissioned again (an over-the-air rekey, sent under the old
+    // key, would not evict an attacker holding it anyway).
+    SuccessOrExit(error = Get<MultiPan::Registry>().BumpGroupKeyGeneration(aGroupId));
 
-    fresh = AllocatePanId();
-    VerifyOrExit(fresh != nullptr, error = kErrorNoBufs);
-
-    IgnoreError(keyMgr.BindPanIdToGroup(oldPanId, kUnboundGroupId));
-    IgnoreError(keyMgr.BindPanIdToGroup(fresh->mPanId, aGroupId));
-
-    // Move every remaining member onto the new PAN and force-detach it (design doc §11.2).
-    // A member already removed via RemoveGroupMember()/RemoveJoiner() first is no longer
-    // in `mJoiners[]` and is skipped - it has no path back onto the new key.
     for (Joiner &joiner : mJoiners)
     {
-        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mAssignedPanId == oldPanId))
+        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mGroupId == aGroupId))
         {
-            joiner.mAssignedPanId = fresh->mPanId;
+            ForceDetachIfAttached(joiner);
+        }
+    }
+
+    for (Child &child : Get<ChildTable>().Iterate(Child::kInStateAnyExceptInvalid))
+    {
+        if (child.GetPanId() == panId)
+        {
+            Get<Mle::Mle>().RemoveNeighbor(child);
+        }
+    }
+
+    LogNote("Group %u rekeyed: its members must be commissioned again", aGroupId);
+
+exit:
+    return error;
+}
+
+Error Commissioner::DeleteGroup(uint8_t aGroupId)
+{
+    Error error = kErrorNone;
+
+    SuccessOrExit(error = Get<MultiPan::Registry>().RemoveGroup(aGroupId));
+
+    // Disband: every member with a Joiner entry falls back to its own
+    // solo group, the same as an EUI-64 that was never grouped, and is
+    // force-detached to pick it up.
+    for (Joiner &joiner : mJoiners)
+    {
+        if ((joiner.mType == Joiner::kTypeUnused) || (joiner.mGroupId != aGroupId))
+        {
+            continue;
+        }
+
+        if (joiner.mType == Joiner::kTypeEui64)
+        {
+            IgnoreError(ResolveJoinerPanId(joiner, joiner.mSharedId.mEui64));
+        }
+        else
+        {
+            joiner.mGroupId = kUnboundGroupId;
             ForceDetachIfAttached(joiner);
         }
     }
@@ -906,48 +904,15 @@ exit:
     return error;
 }
 
-Error Commissioner::DeleteGroup(uint8_t aGroupId)
+Error Commissioner::SetSoloGroupBlock(uint8_t aFirst, uint8_t aLast)
 {
-    Error                  error  = kErrorNone;
-    KeyManager            &keyMgr = Get<KeyManager>();
-    const PanIdAssignment *binding;
-    uint16_t               targetPanId;
+    Error error = kErrorNone;
 
-    VerifyOrExit(aGroupId != kUnboundGroupId, error = kErrorInvalidArgs);
+    VerifyOrExit((aFirst != kUnboundGroupId) && (aFirst <= aLast) && (aLast <= MultiPan::Registry::kMaxGroupId),
+                 error = kErrorInvalidArgs);
 
-    binding = keyMgr.FindGroupBinding(aGroupId);
-    VerifyOrExit(binding != nullptr, error = kErrorNotFound);
-    targetPanId = binding->mPanId;
-
-    IgnoreError(keyMgr.BindPanIdToGroup(targetPanId, kUnboundGroupId));
-
-    for (GroupMembership &entry : mGroupRegistry)
-    {
-        if (entry.mGroupId == aGroupId)
-        {
-            entry.mGroupId = kUnboundGroupId;
-        }
-    }
-
-    // Disband: every affected member falls back to its own solo PAN, same as an EUI-64
-    // that was never grouped, and is force-detached to pick it up (design doc §11.3).
-    for (Joiner &joiner : mJoiners)
-    {
-        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mAssignedPanId == targetPanId))
-        {
-            if (joiner.mType == Joiner::kTypeEui64)
-            {
-                // Falls back to a solo PAN (the group was just unbound) and force-detaches the
-                // child if that changes its PAN.
-                IgnoreError(ResolveJoinerPanId(joiner, joiner.mSharedId.mEui64));
-            }
-            else
-            {
-                joiner.mAssignedPanId = kNoAssignedPanId;
-                ForceDetachIfAttached(joiner);
-            }
-        }
-    }
+    mSoloGroupFirst = aFirst;
+    mSoloGroupLast  = aLast;
 
 exit:
     return error;
@@ -1341,7 +1306,7 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
         Get<Tmf::SecureAgent>().SetPsk(joiner->mPskd);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         LogMultiPan("mActiveJoiner set: prev=%s new type=%u assignedPan=0x%04x", mActiveJoiner ? "stale" : "null",
-                    static_cast<unsigned>(joiner->mType), joiner->mAssignedPanId);
+                    static_cast<unsigned>(joiner->mType), GetAssignedPanId(*joiner));
 #endif
         mActiveJoiner = joiner;
 

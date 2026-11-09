@@ -69,6 +69,15 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_MAX_ENTRIES
+ *
+ * The maximum number of devices in the Multi-PAN group registry (EUI-64 -> Group ID).
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_MAX_ENTRIES
+#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_MAX_ENTRIES 64
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_MULTI_PAN_DEBUG_LOGS_ENABLE
  *
  * Define as 1 to emit the Multi-PAN debug logs (PAN allocation, framer and commissioning decisions) at warning level.

@@ -730,6 +730,8 @@ openthread_core_files = [
   "thread/mlr_manager.hpp",
   "thread/mlr_types.cpp",
   "thread/mlr_types.hpp",
+  "thread/multi_pan_registry.cpp",
+  "thread/multi_pan_registry.hpp",
   "thread/neighbor.cpp",
   "thread/neighbor.hpp",
   "thread/neighbor_table.cpp",

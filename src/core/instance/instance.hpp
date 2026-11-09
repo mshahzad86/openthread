@@ -141,6 +141,7 @@
 #include "thread/network_data_notifier.hpp"
 #include "thread/network_data_publisher.hpp"
 #include "thread/network_data_service.hpp"
+#include "thread/multi_pan_registry.hpp"
 #include "thread/panid_query_server.hpp"
 #include "thread/radio_selector.hpp"
 #include "thread/thread_netif.hpp"
@@ -788,6 +789,10 @@ private:
     PanIdQueryServer    mPanIdQuery;
     EnergyScanServer    mEnergyScan;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    MultiPan::Registry mMultiPanRegistry;
+#endif
+
 #if OPENTHREAD_CONFIG_TMF_ANYCAST_LOCATOR_ENABLE
     AnycastLocator mAnycastLocator;
 #endif
@@ -1030,6 +1035,10 @@ template <> inline DataPollSender &Instance::Get(void) { return mMeshForwarder.m
 template <> inline EnergyScanServer &Instance::Get(void) { return mEnergyScan; }
 
 template <> inline PanIdQueryServer &Instance::Get(void) { return mPanIdQuery; }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+template <> inline MultiPan::Registry &Instance::Get(void) { return mMultiPanRegistry; }
+#endif
 
 #if OPENTHREAD_CONFIG_TMF_ANYCAST_LOCATOR_ENABLE
 template <> inline AnycastLocator &Instance::Get(void) { return mAnycastLocator; }
