@@ -2950,6 +2950,16 @@ Error Mle::AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild)
     const PanIdAssignment *assignment;
     uint16_t               pendingPanId;
     MeshCoP::Dataset       dataset;
+    NetworkKey             networkKey;
+
+    if (aChild.GetPanIdOr(Get<Mac::Mac>().GetPanId()) == Get<Mac::Mac>().GetPanId())
+    {
+        // A child on PAN0 holds the network key already (it secured its
+        // Child ID Request with it): an infrastructure router. It gets
+        // the normal Active Dataset.
+        LogMultiPan("ChildIdResponse: PAN0 (infrastructure) child, normal Active Dataset");
+        ExitNow(error = aMessage.AppendActiveDatasetTlv());
+    }
 
     // The PAN the child attached with (taken from its Parent Request
     // frame) is the one it learned from the Discovery Response, so it
@@ -2959,17 +2969,14 @@ Error Mle::AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild)
     if (Get<MeshCoP::JoinerRouter>().LookupPendingPanId(pendingPanId))
     {
         LogMultiPan("ChildIdResponse: child PAN 0x%04x pending PAN 0x%04x (consumed)", aChild.GetPanId(), pendingPanId);
-
-        if (assignment == nullptr)
-        {
-            assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), pendingPanId);
-        }
     }
 
     if (assignment == nullptr)
     {
-        LogMultiPan("ChildIdResponse: no PAN for child 0x%04x, falling back to round-robin", aChild.GetPanId());
-        assignment = keyManager.AllocateNextPanId();
+        // Fail closed: never fall back to another PAN, and never to the
+        // router's own Active Dataset (PAN0 and its Network Key).
+        LogWarn("ChildIdResponse: PAN 0x%04x of child has no key, not sending a dataset", aChild.GetPanId());
+        ExitNow(error = kErrorNotFound);
     }
 
     if (Get<MeshCoP::ActiveDatasetManager>().Read(dataset) != kErrorNone)
@@ -2978,16 +2985,10 @@ Error Mle::AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild)
         ExitNow();
     }
 
-    if (assignment != nullptr)
-    {
-        NetworkKey networkKey;
-
-        memcpy(networkKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
-        SuccessOrExit(error = dataset.Write<MeshCoP::PanIdTlv>(assignment->mPanId));
-        SuccessOrExit(error = dataset.Write<MeshCoP::NetworkKeyTlv>(networkKey));
-        aChild.SetPanId(assignment->mPanId);
-        LogMultiPan("Assigned PAN 0x%04x for child", assignment->mPanId);
-    }
+    memcpy(networkKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
+    SuccessOrExit(error = dataset.Write<MeshCoP::PanIdTlv>(assignment->mPanId));
+    SuccessOrExit(error = dataset.Write<MeshCoP::NetworkKeyTlv>(networkKey));
+    LogMultiPan("Assigned PAN 0x%04x for child", assignment->mPanId);
 
     dataset.RemoveTimestamp(MeshCoP::Dataset::kActive);
     error = Tlv::AppendTlv(aMessage, Tlv::kActiveDataset, dataset.GetBytes(), dataset.GetLength());

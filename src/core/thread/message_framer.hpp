@@ -128,7 +128,7 @@ private:
         kAnyPeer,           // Also peers that are attaching or joining (Multi-PAN).
     };
 
-    Mac::PanId               DeterminePanId(const Mac::Address &aMacDest, PeerScope aScope);
+    Mac::PanId DeterminePanId(const Mac::Address &aMacDest, PeerScope aScope, bool aIsMle = false);
     static constexpr uint8_t kMeshHeaderFrameMtu     = OT_RADIO_FRAME_MAX_SIZE; // Max MTU with a Mesh Header frame.
     static constexpr uint8_t kMeshHeaderFrameFcsSize = sizeof(uint16_t);        // Frame FCS size for Mesh Header frame.
 

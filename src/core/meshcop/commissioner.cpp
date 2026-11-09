@@ -587,8 +587,10 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
         {
             const PanIdAssignment *fresh = AllocatePanId();
 
-            // Ungrouped devices degrade to the router's own PAN when the pool is exhausted.
-            newPanId = (fresh != nullptr) ? fresh->mPanId : Get<Mac::Mac>().GetPanId();
+            // Fail closed on pool exhaustion: an end device is never put on the
+            // router's own PAN (PAN0) or given its Network Key.
+            VerifyOrExit(fresh != nullptr, error = kErrorNoBufs);
+            newPanId = fresh->mPanId;
         }
     }
 

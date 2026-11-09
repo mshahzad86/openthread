@@ -189,7 +189,8 @@ start:
         }
     }
 
-    buildInfo.mPanIds.SetBothSourceDestination(DeterminePanId(aMacAddrs.mDestination, kAnyPeer));
+    buildInfo.mPanIds.SetBothSourceDestination(
+        DeterminePanId(aMacAddrs.mDestination, kAnyPeer, aMessage.IsSubTypeMle()));
 
     if (aMessage.IsSubTypeMle())
     {
@@ -367,7 +368,7 @@ start:
     return nextOffset;
 }
 
-Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope aScope)
+Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope aScope, bool aIsMle)
 {
     // Determines the PAN to put in a frame sent to `aMacDest`.
     //
@@ -400,11 +401,11 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
 
     child = Get<ChildTable>().FindChild(aMacDest.GetExtended(), Child::kInStateAnyExceptInvalid);
 
-    if ((child != nullptr) &&
-        (FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), child->GetPanId()) != nullptr))
+    if ((child != nullptr) && ((child->GetPanId() == panId) || keyManager.IsPanIdInList(child->GetPanId())))
     {
         // A device that is attaching (Parent Response, Child ID
-        // Response, ...) is on the PAN of its Parent Request.
+        // Response, ...) is on the PAN of its Parent Request: an
+        // end-device PAN, or PAN0 for an infrastructure router.
         panId = child->GetPanId();
         LogMultiPan("framer: attaching child -> PAN 0x%04x", panId);
     }
@@ -415,9 +416,19 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
         panId = peerPanId;
         LogMultiPan("framer: peer seen on PAN 0x%04x", panId);
     }
+    else if (aIsMle)
+    {
+        // No PAN context, and an MLE message (e.g. a Link Accept to a
+        // router, a Parent Response to an infrastructure router): only
+        // PAN0 peers are left, since every frame received on an
+        // end-device PAN records its sender's PAN above.
+        LogMultiPan("framer: MLE peer without PAN context -> PAN 0x%04x", panId);
+    }
     else
     {
-        // No PAN context for this peer: a new commissioning joiner.
+        // No PAN context for this peer: a new commissioning joiner. With
+        // a Multi-PAN list this is never PAN0 (broadcast PAN if no PAN is
+        // decided; the Joiner Router does not send to such joiners).
         panId = Get<MeshCoP::JoinerRouter>().GetOrAllocateNextPanId();
         LogMultiPan("framer: commissioning frame -> PAN 0x%04x", panId);
     }
@@ -426,6 +437,7 @@ exit:
 #else
     OT_UNUSED_VARIABLE(aMacDest);
     OT_UNUSED_VARIABLE(aScope);
+    OT_UNUSED_VARIABLE(aIsMle);
 #endif
 
     return panId;

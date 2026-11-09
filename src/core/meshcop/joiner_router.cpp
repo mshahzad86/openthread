@@ -365,7 +365,18 @@ uint16_t JoinerRouter::GetOrAllocateNextPanId(void)
         IgnoreError(DecidePanId(/* aAllowRoundRobin */ false));
     }
 
-    return mHasPendingPanId ? mPendingPanId : Get<Mac::Mac>().GetPanId();
+    if (mHasPendingPanId)
+    {
+        ExitNow();
+    }
+
+    // No PAN decided. Without a Multi-PAN list this is the stock case
+    // (the router's own PAN). With one, never fall back to the router's
+    // own PAN (PAN0): it is for infrastructure routers only.
+    return (Get<KeyManager>().GetPanIdCount() > 0) ? Mac::kPanIdBroadcast : Get<Mac::Mac>().GetPanId();
+
+exit:
+    return mPendingPanId;
 }
 
 bool JoinerRouter::PeekPendingPanId(uint16_t &aPanId) const
@@ -435,6 +446,13 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
             memcpy(networkKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
             SuccessOrExit(error = dataset.Write<NetworkKeyTlv>(networkKey));
             LogMultiPan("Entrust: using PAN 0x%04x / NetworkKey for joiner", assignment->mPanId);
+        }
+        else if (keyManager.GetPanIdCount() > 0)
+        {
+            // Fail closed: with a Multi-PAN list, a joiner is never
+            // entrusted with the router's own (PAN0) Network Key.
+            LogWarn("Entrust: no end-device PAN for joiner (PAN 0x%04x), not sending", panId);
+            ExitNow(error = kErrorNotFound);
         }
     }
 #endif

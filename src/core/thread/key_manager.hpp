@@ -630,8 +630,9 @@ public:
     /**
      * Builds the PAN ID assignment pool from the PAN ID / PAN Key lists and the router's own PAN ID / Network Key.
      *
-     * The pool holds the listed PANs (in list order) followed by the router's own PAN. It MUST be built after all
-     * dataset TLVs are applied, since it depends on the PAN ID, the Network Key and both lists.
+     * The pool holds the listed PANs (in list order). The router's own PAN (PAN0) is never part of it: PAN0 and its
+     * Network Key are for infrastructure routers only. It MUST be built after all dataset TLVs are applied, since it
+     * depends on the PAN ID and both lists.
      */
     void BuildPanIdPool(void);
 
@@ -773,8 +774,8 @@ private:
     NetworkKey       mPanKeys[kMaxPans];
     Mle::KeyMaterial mPanMleKeys[kMaxPans];
 
-    // Pool of PANs handed out to joiners: the listed PANs, then the router's own PAN last.
-    PanIdAssignment mPanIdPool[kMaxPans + 1];
+    // Pool of PANs handed out to end devices: the listed PANs only (never the router's own PAN).
+    PanIdAssignment mPanIdPool[kMaxPans];
     uint8_t         mPanIdPoolSize;
     uint8_t         mNextPoolIndex;
 #endif

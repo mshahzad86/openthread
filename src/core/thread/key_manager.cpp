@@ -576,34 +576,38 @@ exit:
 
 void KeyManager::BuildPanIdPool(void)
 {
-    uint8_t    count = Min<uint8_t>(Min(mPanIdCount, mPanKeyCount), kMaxPans);
-    NetworkKey networkKey;
+    // The pool holds only the listed (end-device) PANs. The router's
+    // own PAN and its Network Key are infrastructure-only and are
+    // never handed to an end device, so they are not part of the pool
+    // (a listed PAN equal to the router's own PAN is skipped).
+
+    uint8_t    count    = Min<uint8_t>(Min(mPanIdCount, mPanKeyCount), kMaxPans);
+    Mac::PanId ownPanId = Get<Mac::Mac>().GetPanId();
 
     mPanIdPoolSize = 0;
 
     for (uint8_t i = 0; i < count; i++)
     {
-        PanIdAssignment &entry = mPanIdPool[mPanIdPoolSize++];
+        PanIdAssignment &entry = mPanIdPool[mPanIdPoolSize];
+
+        if (mPanIds[i] == ownPanId)
+        {
+            LogWarn("PAN list entry 0x%04x is the router's own PAN; not used for end devices", mPanIds[i]);
+            continue;
+        }
 
         entry.mPanId = mPanIds[i];
         memcpy(entry.mNetworkKey, mPanKeys[i].m8, NetworkKey::kSize);
         entry.mGroupId = kUnboundGroupId;
+        mPanIdPoolSize++;
     }
-
-    GetNetworkKey(networkKey);
-
-    mPanIdPool[mPanIdPoolSize].mPanId = Get<Mac::Mac>().GetPanId();
-    memcpy(mPanIdPool[mPanIdPoolSize].mNetworkKey, networkKey.m8, NetworkKey::kSize);
-    mPanIdPool[mPanIdPoolSize].mGroupId = kUnboundGroupId;
-    mPanIdPoolSize++;
 
     if (mNextPoolIndex >= mPanIdPoolSize)
     {
         mNextPoolIndex = 0;
     }
 
-    LogMultiPan("PanIdPool built: %u entries (%u joiner PANs + router PAN 0x%04x last)", mPanIdPoolSize,
-                mPanIdPoolSize - 1, mPanIdPool[mPanIdPoolSize - 1].mPanId);
+    LogMultiPan("PanIdPool built: %u entries (router PAN 0x%04x excluded)", mPanIdPoolSize, ownPanId);
 }
 
 const PanIdAssignment *KeyManager::FindGroupBinding(uint8_t aGroupId) const
@@ -657,6 +661,12 @@ const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved
             rval           = &candidate;
             break;
         }
+    }
+
+    if ((rval == nullptr) && (mPanIdCount > 0))
+    {
+        // Fail closed: the router's own PAN is never a fallback.
+        LogWarn("PAN pool exhausted (%u PANs), no PAN for an end device", mPanIdPoolSize);
     }
 
     return rval;
