@@ -458,6 +458,24 @@ public:
          */
         void SetVersion(uint16_t aVersion) { mVersion = LittleEndian::HostSwap16(aVersion); }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        /**
+         * Returns the PAN ID the child is attached on (Multi-PAN).
+         *
+         * A record saved before this field existed reads as zero ("unknown").
+         *
+         * @returns The PAN ID, or zero if not known.
+         */
+        uint16_t GetPanId(void) const { return LittleEndian::HostSwap16(mPanId); }
+
+        /**
+         * Sets the PAN ID the child is attached on (Multi-PAN).
+         *
+         * @param[in] aPanId  The PAN ID.
+         */
+        void SetPanId(uint16_t aPanId) { mPanId = LittleEndian::HostSwap16(aPanId); }
+#endif
+
     private:
         void Log(Action aAction) const;
 
@@ -466,6 +484,11 @@ public:
         uint16_t        mRloc16;     ///< RLOC16
         uint8_t         mMode;       ///< The MLE device mode
         uint16_t        mVersion;    ///< Version
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Must stay the last field: an older (shorter) record is read
+        // into a zeroed struct, so it restores as PAN 0 ("unknown").
+        uint16_t mPanId; ///< PAN ID the child is attached on (Multi-PAN)
+#endif
     } OT_TOOL_PACKED_END;
 #endif // OPENTHREAD_FTD
 

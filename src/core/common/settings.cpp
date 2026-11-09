@@ -66,8 +66,14 @@ void SettingsBase::ParentInfo::Log(Action aAction) const
 #if OPENTHREAD_FTD
 void SettingsBase::ChildInfo::Log(Action aAction) const
 {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    LogInfo("%s ChildInfo {rloc:0x%04x, extaddr:%s, timeout:%lu, mode:0x%02x, version:%u, panid:0x%04x}",
+            ActionToString(aAction), GetRloc16(), GetExtAddress().ToString().AsCString(), ToUlong(GetTimeout()),
+            GetMode(), GetVersion(), GetPanId());
+#else
     LogInfo("%s ChildInfo {rloc:0x%04x, extaddr:%s, timeout:%lu, mode:0x%02x, version:%u}", ActionToString(aAction),
             GetRloc16(), GetExtAddress().ToString().AsCString(), ToUlong(GetTimeout()), GetMode(), GetVersion());
+#endif
 }
 #endif
 

@@ -241,6 +241,13 @@ void ChildTable::Restore(void)
         child->GenerateChallenge();
         child->SetLastHeard(TimerMilli::GetNow());
         child->SetVersion(childInfo.GetVersion());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Restore the child's PAN so the restore Child Update Requests
+        // go out on that PAN with its key. A PAN no longer in the list
+        // (it changed while we were down) restores as 0 ("unknown"),
+        // which falls back to learning it from the child's next frame.
+        child->SetPanId(Get<KeyManager>().IsPanIdInList(childInfo.GetPanId()) ? childInfo.GetPanId() : 0);
+#endif
         Get<IndirectSender>().SetChildUseShortAddress(*child, true);
         Get<NeighborTable>().Signal(NeighborTable::kChildAdded, *child);
         numChildren++;
@@ -284,6 +291,9 @@ Error ChildTable::StoreChild(const Child &aChild)
     childInfo.SetRloc16(aChild.GetRloc16());
     childInfo.SetMode(aChild.GetDeviceMode().Get());
     childInfo.SetVersion(aChild.GetVersion());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    childInfo.SetPanId(aChild.GetPanId());
+#endif
 
     return Get<Settings>().AddChildInfo(childInfo);
 }
