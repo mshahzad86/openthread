@@ -2876,7 +2876,8 @@ Error Mle::SendChildIdResponse(Child &aChild)
         switch (aChild.GetRequestTlv(i))
         {
         case Tlv::kNetworkData:
-            SuccessOrExit(error = message->AppendNetworkDataTlv(aChild.GetNetworkDataType()));
+            SuccessOrExit(
+                error = message->AppendNetworkDataTlv(aChild.GetNetworkDataType(), IsOnEndDevicePan(&aChild)));
             break;
 
         case Tlv::kRoute:
@@ -2941,6 +2942,22 @@ Error Mle::SendChildIdResponse(Child &aChild)
 exit:
     FreeMessageOnError(message, error);
     return error;
+}
+
+bool Mle::IsOnEndDevicePan(const Neighbor *aNeighbor) const
+{
+    // A child on an end-device (group) PAN.
+    bool isOnEndDevicePan = false;
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    VerifyOrExit((aNeighbor != nullptr) && mChildTable.Contains(*aNeighbor));
+    isOnEndDevicePan = Get<KeyManager>().IsEndDevicePan(static_cast<const Child *>(aNeighbor)->GetPanId());
+
+exit:
+#else
+    OT_UNUSED_VARIABLE(aNeighbor);
+#endif
+    return isOnEndDevicePan;
 }
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
@@ -3051,7 +3068,7 @@ Error Mle::SendChildUpdateRequestToChild(Child &aChild)
 
     VerifyOrExit((message = NewMleMessage(kCommandChildUpdateRequest)) != nullptr, error = kErrorNoBufs);
     SuccessOrExit(error = message->AppendSourceAddressAndLeaderDataTlvs());
-    SuccessOrExit(error = message->AppendNetworkDataTlv(aChild.GetNetworkDataType()));
+    SuccessOrExit(error = message->AppendNetworkDataTlv(aChild.GetNetworkDataType(), IsOnEndDevicePan(&aChild)));
     SuccessOrExit(error = message->AppendActiveAndPendingTimestampTlvs());
 
     if (aChild.IsStateValid())
@@ -3154,7 +3171,8 @@ void Mle::SendChildUpdateResponseToChild(Child *aChild, const ChildUpdateRespons
             break;
 
         case Tlv::kNetworkData:
-            SuccessOrExit(error = message->AppendNetworkDataTlv(aChild->GetNetworkDataType()));
+            SuccessOrExit(
+                error = message->AppendNetworkDataTlv(aChild->GetNetworkDataType(), IsOnEndDevicePan(aChild)));
             SuccessOrExit(error = message->AppendActiveAndPendingTimestampTlvs());
             break;
 
@@ -3230,8 +3248,9 @@ void Mle::SendDataResponse(const Ip6::Address &aDestination, const TlvList &aTlv
         {
         case Tlv::kNetworkData:
             neighbor = mNeighborTable.FindNeighbor(aDestination);
-            SuccessOrExit(error = message->AppendNetworkDataTlv((neighbor != nullptr) ? neighbor->GetNetworkDataType()
-                                                                                      : NetworkData::kFullSet));
+            SuccessOrExit(error = message->AppendNetworkDataTlv(
+                              (neighbor != nullptr) ? neighbor->GetNetworkDataType() : NetworkData::kFullSet,
+                              IsOnEndDevicePan(neighbor)));
             break;
 
         case Tlv::kActiveDataset:

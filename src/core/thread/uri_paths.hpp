@@ -68,6 +68,8 @@ enum Uri : uint8_t
     kUriJoinerFinalize,        ///< Joiner Finalize ("c/jf")
     kUriLeaderKeepAlive,       ///< Leader Keep Alive ("c/la")
     kUriLeaderPetition,        ///< Leader Petition ("c/lp")
+    kUriMultiPanRegistryGet,   ///< Multi-PAN Registry Get ("c/mg") (experimental)
+    kUriMultiPanRegistrySet,   ///< Multi-PAN Registry Set ("c/mr") (experimental)
     kUriEnrollerJoinerAccept,  ///< Enroller Joiner Accept ("c/nj")
     kUriEnrollerKeepAlive,     ///< Enroller KeepAlive ("c/nk")
     kUriEnrollerJoinerRelease, ///< Enroller Joiner Release ("c/nl")

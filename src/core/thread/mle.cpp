@@ -352,6 +352,11 @@ void Mle::Restore(void)
     IgnoreError(Get<MeshCoP::ActiveDatasetManager>().Restore());
     IgnoreError(Get<MeshCoP::PendingDatasetManager>().Restore());
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // The group registry (and so every group's key generation).
+    Get<MultiPan::Registry>().Restore();
+#endif
+
     SuccessOrExit(Get<Settings>().Read(networkInfo));
 
     Get<KeyManager>().SetCurrentKeySequence(networkInfo.GetKeySequence(),
@@ -3673,6 +3678,11 @@ Error Mle::TxMessage::AppendLeaderDataTlv(void)
 
 Error Mle::TxMessage::AppendNetworkDataTlv(NetworkData::Type aType)
 {
+    return AppendNetworkDataTlv(aType, /* aForEndDevicePan */ false);
+}
+
+Error Mle::TxMessage::AppendNetworkDataTlv(NetworkData::Type aType, bool aForEndDevicePan)
+{
     Error   error = kErrorNone;
     uint8_t networkData[NetworkData::NetworkData::kMaxSize];
     uint8_t length;
@@ -3681,6 +3691,16 @@ Error Mle::TxMessage::AppendNetworkDataTlv(NetworkData::Type aType)
 
     length = sizeof(networkData);
     IgnoreError(Get<NetworkData::Leader>().CopyNetworkData(aType, networkData, length));
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    if (aForEndDevicePan)
+    {
+        // An end device must not learn it is on a Multi-PAN network.
+        MultiPan::Registry::RemoveAnnouncement(networkData, length);
+    }
+#else
+    OT_UNUSED_VARIABLE(aForEndDevicePan);
+#endif
 
     error = Tlv::Append<NetworkDataTlv>(*this, networkData, length);
 

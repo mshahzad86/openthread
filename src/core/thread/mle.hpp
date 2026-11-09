@@ -1526,6 +1526,7 @@ private:
         Error AppendMleFrameCounterTlv(void);
         Error AppendAddress16Tlv(uint16_t aRloc16);
         Error AppendNetworkDataTlv(NetworkData::Type aType);
+        Error AppendNetworkDataTlv(NetworkData::Type aType, bool aForEndDevicePan);
         Error AppendTlvRequestTlv(const uint8_t *aTlvs, uint8_t aTlvsLength);
         Error AppendLeaderDataTlv(void);
         Error AppendScanMaskTlv(uint8_t aScanMask);
@@ -2420,6 +2421,7 @@ private:
     Error    SendLinkAccept(const LinkAcceptInfo &aInfo);
     void     SendParentResponse(const ParentResponseInfo &aInfo);
     Error    SendChildIdResponse(Child &aChild);
+    bool IsOnEndDevicePan(const Neighbor *aNeighbor) const;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     bool         IsMleCommandAllowedFromEndDevice(uint8_t aCommand) const;
     Error        AppendMultiPanDatasetTlv(TxMessage &aMessage, const Child *aChild, MeshCoP::Dataset::Type aDatasetType);

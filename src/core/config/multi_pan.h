@@ -78,6 +78,35 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_ENTERPRISE_NUMBER
+ *
+ * The Enterprise Number of the Network Data Service TLV in which the Leader announces the group registry version.
+ *
+ * The default is a placeholder that is not an IANA assignment; set it to your organization's Private Enterprise
+ * Number. Every infrastructure router must use the same value.
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_ENTERPRISE_NUMBER
+#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_ENTERPRISE_NUMBER 0xfffffffe
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY
+ *
+ * The (vendor-range) settings key under which the group registry is saved.
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY
+#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY 0x8c01
+#endif
+
+/**
+ * The group registry is announced in Network Data as a Service TLV, so Multi-PAN needs Network Data services
+ * (`OT_SERVICE`). It is enabled by default with Multi-PAN.
+ */
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && !defined(OPENTHREAD_CONFIG_TMF_NETDATA_SERVICE_ENABLE)
+#define OPENTHREAD_CONFIG_TMF_NETDATA_SERVICE_ENABLE 1
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_MULTI_PAN_DEBUG_LOGS_ENABLE
  *
  * Define as 1 to emit the Multi-PAN debug logs (PAN allocation, framer and commissioning decisions) at warning level.

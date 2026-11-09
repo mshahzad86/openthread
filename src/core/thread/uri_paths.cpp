@@ -75,6 +75,8 @@ struct Entry
     _("c/jf", kUriJoinerFinalize, "JoinerFinalize")               \
     _("c/la", kUriLeaderKeepAlive, "LeaderKeepAlive")             \
     _("c/lp", kUriLeaderPetition, "LeaderPetition")               \
+    _("c/mg", kUriMultiPanRegistryGet, "MultiPanRegGet")          \
+    _("c/mr", kUriMultiPanRegistrySet, "MultiPanRegSet")          \
     _("c/nj", kUriEnrollerJoinerAccept, "EnrollerJoinerAccept")   \
     _("c/nk", kUriEnrollerKeepAlive, "EnrollerKeepAlive")         \
     _("c/nl", kUriEnrollerJoinerRelease, "EnrollerJoinerRelease") \

@@ -930,6 +930,45 @@ void otThreadGetNextHopAndPathCost(otInstance *aInstance,
                                    uint8_t    *aPathCost);
 
 /**
+ * Represents an entry of the Multi-PAN group registry.
+ */
+typedef struct otMultiPanRegistryEntry
+{
+    otExtAddress mEui64;         ///< The device's IEEE EUI-64.
+    uint8_t      mGroupId;       ///< The device's Group ID.
+    bool         mIsSolo;        ///< TRUE if the device is a solo device (a group of one).
+    otPanId      mPanId;         ///< The group's PAN ID (0xffff if it has none).
+    uint8_t      mKeyGeneration; ///< The group's key generation.
+} otMultiPanRegistryEntry;
+
+/**
+ * Gets the version of this node's copy of the Multi-PAN group registry.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ *
+ * @returns The registry version.
+ */
+uint32_t otThreadGetMultiPanRegistryVersion(otInstance *aInstance);
+
+/**
+ * Gets the next entry of this node's copy of the Multi-PAN group registry.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]      aInstance  A pointer to an OpenThread instance.
+ * @param[in,out]  aIterator  The iterator; set to 0 to get the first entry.
+ * @param[out]     aEntry     The entry.
+ *
+ * @retval OT_ERROR_NONE       Successfully got the next entry.
+ * @retval OT_ERROR_NOT_FOUND  No more entries.
+ */
+otError otThreadGetNextMultiPanRegistryEntry(otInstance              *aInstance,
+                                             uint16_t                *aIterator,
+                                             otMultiPanRegistryEntry *aEntry);
+
+/**
  * @}
  */
 

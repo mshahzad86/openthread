@@ -403,4 +403,45 @@ void otThreadGetNextHopAndPathCost(otInstance *aInstance,
         (aPathCost != nullptr) ? *aPathCost : pathcost);
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+uint32_t otThreadGetMultiPanRegistryVersion(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<MultiPan::Registry>().GetVersion();
+}
+
+otError otThreadGetNextMultiPanRegistryEntry(otInstance              *aInstance,
+                                             uint16_t                *aIterator,
+                                             otMultiPanRegistryEntry *aEntry)
+{
+    Instance                        &instance = AsCoreType(aInstance);
+    const MultiPan::Registry        &registry = instance.Get<MultiPan::Registry>();
+    const MultiPan::Registry::Entry *entry;
+    Error                            error = kErrorNotFound;
+
+    while ((entry = registry.GetEntryAt(static_cast<uint8_t>(*aIterator))) != nullptr)
+    {
+        Mac::PanId panId;
+
+        (*aIterator)++;
+
+        if (!entry->IsInUse())
+        {
+            continue;
+        }
+
+        aEntry->mEui64         = entry->GetEui64();
+        aEntry->mGroupId       = entry->GetGroupId();
+        aEntry->mIsSolo        = entry->IsSolo();
+        aEntry->mKeyGeneration = registry.GetGroupKeyGeneration(entry->GetGroupId());
+        aEntry->mPanId         = (instance.Get<KeyManager>().GetPanIdForGroup(entry->GetGroupId(), panId) == kErrorNone)
+                                     ? panId
+                                     : Mac::kPanIdBroadcast;
+        error                  = kErrorNone;
+        break;
+    }
+
+    return error;
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 #endif // OPENTHREAD_FTD

@@ -4371,6 +4371,50 @@ exit:
     return error;
 }
 
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+/**
+ * @cli multipan registry
+ * @code
+ * multipan registry
+ * version 7
+ * | EUI-64           | Group | Solo | PAN ID | Key Gen |
+ * +------------------+-------+------+--------+---------+
+ * | f4ce36acc9eebde9 |     5 |    0 | 0x1005 |       0 |
+ * Done
+ * @endcode
+ * @par
+ * Shows this node's copy of the Multi-PAN group registry (EUI-64 -> group -> PAN). Every
+ * infrastructure router holds a copy; all copies match once the Leader's latest version is
+ * fetched.
+ * @sa otThreadGetNextMultiPanRegistryEntry
+ */
+template <> otError Interpreter::Process<Cmd("multipan")>(Arg aArgs[])
+{
+    static const char *const kTitles[]       = {"EUI-64", "Group", "Solo", "PAN ID", "Key Gen"};
+    static const uint8_t     kColumnWidths[] = {18, 7, 6, 8, 9};
+
+    otError                 error    = OT_ERROR_NONE;
+    uint16_t                iterator = 0;
+    otMultiPanRegistryEntry entry;
+
+    VerifyOrExit(aArgs[0] == "registry", error = OT_ERROR_INVALID_COMMAND);
+
+    OutputLine("version %lu", ToUlong(otThreadGetMultiPanRegistryVersion(GetInstancePtr())));
+    OutputTableHeader(kTitles, kColumnWidths);
+
+    while (otThreadGetNextMultiPanRegistryEntry(GetInstancePtr(), &iterator, &entry) == OT_ERROR_NONE)
+    {
+        OutputFormat("| ");
+        OutputExtAddress(entry.mEui64);
+        OutputLine(" | %5u | %4u | 0x%04x | %7u |", entry.mGroupId, entry.mIsSolo, entry.mPanId,
+                   entry.mKeyGeneration);
+    }
+
+exit:
+    return error;
+}
+#endif // OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 /**
  * @cli multiradio
  * @code
@@ -8598,6 +8642,9 @@ otError Interpreter::ProcessCommand(Arg aArgs[])
         CmdEntry("mlr"),
 #endif
         CmdEntry("mode"),
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        CmdEntry("multipan"),
+#endif
         CmdEntry("multiradio"),
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE || OPENTHREAD_CONFIG_NAT64_BORDER_ROUTING_ENABLE
         CmdEntry("nat64"),
