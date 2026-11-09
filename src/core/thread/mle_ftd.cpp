@@ -3750,6 +3750,34 @@ exit:
     FreeMessage(response);
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+void Mle::RefuseAddressSolicitFromEndDevice(const Ip6::Address &aRequester, const uint8_t *aCoap, uint16_t aLength)
+{
+    Coap::Message *request  = Get<Tmf::Agent>().NewNetPriorityMessage();
+    Coap::Message *response = nullptr;
+
+    VerifyOrExit(request != nullptr);
+    SuccessOrExit(request->AppendBytes(aCoap, aLength));
+    VerifyOrExit(request->ReadType() == Coap::kTypeConfirmable);
+
+    response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(*request);
+    VerifyOrExit(response != nullptr);
+
+    SuccessOrExit(Tlv::Append<ThreadStatusTlv>(*response, kAddrSolicitNoAddressAvailable));
+
+    // The request went to the Leader ALOC, so the requester accepts
+    // the response from any address.
+    SuccessOrExit(Get<Tmf::Agent>().SendMessageTo(*response, aRequester));
+    response = nullptr;
+
+    LogInfo("Refused Address Solicit from end device %s (Multi-PAN)", aRequester.ToString().AsCString());
+
+exit:
+    FreeMessage(response);
+    FreeMessage(request);
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 template <> void Mle::HandleTmf<kUriAddressRelease>(Coap::Msg &aMsg)
 {
     uint16_t        rloc16;

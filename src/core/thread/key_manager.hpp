@@ -605,6 +605,20 @@ public:
     bool IsPanIdInList(Mac::PanId aPanId) const;
 
     /**
+     * Indicates whether a PAN ID is an end-device (group) PAN: in the Multi-PAN PAN ID list and not the router's own
+     * PAN (PAN0).
+     *
+     * A frame on such a PAN can only come from a device holding that PAN's key, i.e. an end device that is allowed
+     * nothing but the child role.
+     *
+     * @param[in] aPanId  The PAN ID.
+     *
+     * @retval TRUE   @p aPanId is an end-device PAN.
+     * @retval FALSE  @p aPanId is not an end-device PAN.
+     */
+    bool IsEndDevicePan(Mac::PanId aPanId) const;
+
+    /**
      * Gets the current MLE key for a PAN.
      *
      * The router's own PAN uses the current MLE key (`GetCurrentMleKey()`).

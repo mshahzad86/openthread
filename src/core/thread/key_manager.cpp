@@ -534,6 +534,11 @@ bool KeyManager::IsPanIdInList(Mac::PanId aPanId) const
     return found;
 }
 
+bool KeyManager::IsEndDevicePan(Mac::PanId aPanId) const
+{
+    return (aPanId != Get<Mac::Mac>().GetPanId()) && IsPanIdInList(aPanId);
+}
+
 const Mle::KeyMaterial *KeyManager::GetMleKeyForPanId(Mac::PanId aPanId) const
 {
     const Mle::KeyMaterial *key = nullptr;

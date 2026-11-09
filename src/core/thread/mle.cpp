@@ -1427,6 +1427,34 @@ void Mle::SendAnnounce(uint8_t aChannel, AnnounceMode aMode)
     SendAnnounce(aChannel, Ip6::Address::GetLinkLocalAllNodesMulticast(), aMode);
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+bool Mle::IsMleCommandAllowedFromEndDevice(uint8_t aCommand) const
+{
+    bool allowed = false;
+
+    switch (aCommand)
+    {
+    case kCommandParentRequest:
+    case kCommandChildIdRequest:
+    case kCommandChildUpdateRequest:
+    case kCommandChildUpdateResponse:
+    case kCommandDataRequest:
+    case kCommandAnnounce:
+#if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
+    case kCommandLinkMetricsManagementRequest:
+    case kCommandLinkProbe:
+#endif
+        allowed = true;
+        break;
+
+    default:
+        break;
+    }
+
+    return allowed;
+}
+#endif
+
 void Mle::SendAnnounce(uint8_t aChannel, const Ip6::Address &aDestination, AnnounceMode aMode)
 {
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
@@ -1665,6 +1693,17 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
                                                  aMessage.GetPanId()));
 
     SuccessOrExit(error = aMessage.ReadAtAndAdvanceOffset(command));
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // A message secured with an end-device (group) PAN's key comes from
+    // a device that may only be a child: drop every router-role command
+    // (Link Request / Accept, Advertisement, ...). PAN0 is not affected.
+    if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()) && !IsMleCommandAllowedFromEndDevice(command))
+    {
+        LogDebg("Multi-PAN: dropped MLE command %u from end-device PAN 0x%04x", command, aMessage.GetPanId());
+        ExitNow();
+    }
+#endif
 
     extAddr.SetFromIid(aMessageInfo.GetPeerAddr().GetIid());
     neighbor = (command == kCommandChildIdResponse) ? mNeighborTable.FindParent(extAddr)

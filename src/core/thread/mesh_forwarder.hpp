@@ -459,10 +459,17 @@ private:
                                  Message::Priority       aPriority);
     Error HandleDatagram(Message &aMessage, const Mac::Address &aMacSource);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-    bool        IsMultiPanEndDevicePan(Mac::PanId aPanId) const;
-    Error       FilterMultiPanDatagram(const Message &aMessage) const;
-    Error       FilterMultiPanMeshFrame(const RxInfo &aRxInfo) const;
-    static bool IsTmfUriDeniedForEndDevice(const uint8_t *aCoap, uint16_t aLength);
+    enum TmfVerdict : uint8_t
+    {
+        kTmfAllow,         // Not a request an end device is denied.
+        kTmfDeny,          // Infrastructure-only request: drop it.
+        kTmfRefuseSolicit, // Address Solicit: drop it and refuse it ("no address available").
+    };
+
+    Error             FilterMultiPanDatagram(const Message &aMessage);
+    Error             FilterMultiPanMeshFrame(const RxInfo &aRxInfo);
+    Error             ApplyTmfVerdict(const Ip6::Address &aSource, const uint8_t *aCoap, uint16_t aLength);
+    static TmfVerdict ClassifyTmfRequestFromEndDevice(const uint8_t *aCoap, uint16_t aLength);
 #endif
     void ClearReassemblyList(void);
     Error RemoveUnsecureReassemblyMessage(EvictReason aEvictReason);

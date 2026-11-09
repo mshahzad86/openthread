@@ -1059,6 +1059,21 @@ public:
      */
     void RemoveRouterLink(Router &aRouter);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Refuses an Address Solicit (router ID request) made by an end device on a Multi-PAN end-device PAN.
+     *
+     * Called by the end device's parent, which drops the request instead of forwarding it to the Leader. The end
+     * device gets the standard Address Solicit Response with status "no address available", as from a Leader with no
+     * free router ID, so a stock router-eligible device stays a child.
+     *
+     * @param[in] aRequester  The IPv6 source address of the request.
+     * @param[in] aCoap       The CoAP request (header, options and payload).
+     * @param[in] aLength     The number of bytes in @p aCoap.
+     */
+    void RefuseAddressSolicitFromEndDevice(const Ip6::Address &aRequester, const uint8_t *aCoap, uint16_t aLength);
+#endif
+
     /**
      * Indicates whether or not the given Thread partition attributes are preferred.
      *
@@ -2406,6 +2421,7 @@ private:
     void     SendParentResponse(const ParentResponseInfo &aInfo);
     Error    SendChildIdResponse(Child &aChild);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    bool         IsMleCommandAllowedFromEndDevice(uint8_t aCommand) const;
     Error        AppendMultiPanDatasetTlv(TxMessage &aMessage, const Child *aChild, MeshCoP::Dataset::Type aDatasetType);
     const Child *FindMultiPanChild(const Ip6::Address &aDestination) const;
 #endif

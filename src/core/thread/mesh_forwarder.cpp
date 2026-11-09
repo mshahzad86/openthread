@@ -1369,27 +1369,24 @@ Error MeshForwarder::HandleDatagram(Message &aMessage, const Mac::Address &aMacS
 // PAN's key, and must not be able to use the infrastructure network as
 // more than a parent. Its IPv6 traffic is forwarded normally, except
 // for TMF requests that only infrastructure nodes may make (see
-// `IsTmfUriDeniedForEndDevice()`). These are dropped at the parent,
+// `ClassifyTmfRequestFromEndDevice()`). These are dropped at the parent,
 // which is the only node that can still tell where a request came from.
 
-bool MeshForwarder::IsMultiPanEndDevicePan(Mac::PanId aPanId) const
-{
-    return (aPanId != Get<Mac::Mac>().GetPanId()) && Get<KeyManager>().IsPanIdInList(aPanId);
-}
-
-bool MeshForwarder::IsTmfUriDeniedForEndDevice(const uint8_t *aCoap, uint16_t aLength)
+MeshForwarder::TmfVerdict MeshForwarder::ClassifyTmfRequestFromEndDevice(const uint8_t *aCoap, uint16_t aLength)
 {
     // Parses just enough of a CoAP request to get its Uri-Path. A
     // response, or something that doesn't parse, is left to the TMF
     // agent at the destination.
     //
     // Denied: everything under `c/` (commissioner petition and
-    // keep-alive, MGMT_ACTIVE/PENDING GET/SET, joiner relays, ...).
+    // keep-alive, MGMT_ACTIVE/PENDING GET/SET, joiner relays, ...) and
+    // the router-role requests Address Solicit (`a/as`, refused with
+    // "no address available") and Address Release (`a/ar`).
 
     static constexpr uint8_t  kUriPathOption = 11;
     static constexpr uint16_t kMaxPathLength = 16;
 
-    bool     denied = false;
+    TmfVerdict verdict = kTmfAllow;
     char     path[kMaxPathLength + 1];
     uint16_t pathLength   = 0;
     uint16_t optionNumber = 0;
@@ -1452,13 +1449,50 @@ bool MeshForwarder::IsTmfUriDeniedForEndDevice(const uint8_t *aCoap, uint16_t aL
 
     path[pathLength] = '\0';
 
-    denied = (pathLength >= 2) && (path[0] == 'c') && (path[1] == '/');
+    if ((pathLength >= 2) && (path[0] == 'c') && (path[1] == '/'))
+    {
+        verdict = kTmfDeny;
+    }
+    else if (StringMatch(path, UriToString<kUriAddressSolicit>()))
+    {
+        verdict = kTmfRefuseSolicit;
+    }
+    else if (StringMatch(path, UriToString<kUriAddressRelease>()))
+    {
+        verdict = kTmfDeny;
+    }
 
 exit:
-    return denied;
+    return verdict;
 }
 
-Error MeshForwarder::FilterMultiPanDatagram(const Message &aMessage) const
+Error MeshForwarder::ApplyTmfVerdict(const Ip6::Address &aSource, const uint8_t *aCoap, uint16_t aLength)
+{
+    Error error = kErrorNone;
+
+    switch (ClassifyTmfRequestFromEndDevice(aCoap, aLength))
+    {
+    case kTmfAllow:
+        break;
+
+    case kTmfRefuseSolicit:
+        // A stock router-eligible end device asks for a router ID. It
+        // gets the standard refusal a Leader with no free router ID
+        // sends, so it stays a child and retries later. No router ID
+        // is ever allocated for it.
+        Get<Mle::Mle>().RefuseAddressSolicitFromEndDevice(aSource, aCoap, aLength);
+        error = kErrorDrop;
+        break;
+
+    case kTmfDeny:
+        error = kErrorDrop;
+        break;
+    }
+
+    return error;
+}
+
+Error MeshForwarder::FilterMultiPanDatagram(const Message &aMessage)
 {
     // Walks the IPv6 header chain (Hop-by-Hop / Destination Options and
     // IPv6-in-IPv6, as MPL uses) to the UDP header, so that wrapping a
@@ -1474,7 +1508,7 @@ Error MeshForwarder::FilterMultiPanDatagram(const Message &aMessage) const
     uint8_t     coap[kMaxCoapRead];
     uint16_t    coapLength;
 
-    VerifyOrExit(IsMultiPanEndDevicePan(aMessage.GetPanId()));
+    VerifyOrExit(Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()));
 
     VerifyOrExit(aMessage.Read(offset, ip6Header) == kErrorNone, error = kErrorDrop);
     nextHeader = ip6Header.GetNextHeader();
@@ -1510,8 +1544,7 @@ Error MeshForwarder::FilterMultiPanDatagram(const Message &aMessage) const
             offset += sizeof(Ip6::Udp::Header);
 
             coapLength = aMessage.ReadBytes(offset, coap, sizeof(coap));
-            VerifyOrExit(!IsTmfUriDeniedForEndDevice(coap, coapLength), error = kErrorDrop);
-            ExitNow();
+            ExitNow(error = ApplyTmfVerdict(ip6Header.GetSource(), coap, coapLength));
         }
 
         default:
@@ -1526,7 +1559,7 @@ exit:
     return error;
 }
 
-Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo) const
+Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo)
 {
     // A Mesh Header frame from an end-device PAN child (a stock FTD
     // child sends one whenever the destination isn't its parent) is
@@ -1539,7 +1572,7 @@ Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo) const
     Ip6::Header            ip6Header;
     bool                   nextHeaderCompressed;
 
-    VerifyOrExit(IsMultiPanEndDevicePan(aRxInfo.mLinkInfo.mPanId));
+    VerifyOrExit(Get<KeyManager>().IsEndDevicePan(aRxInfo.mLinkInfo.mPanId));
 
     if (fragmentHeader.ParseFrom(frameData) == kErrorNone)
     {
@@ -1566,7 +1599,7 @@ Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo) const
         }
 
         VerifyOrExit(udpHeader.GetDestinationPort() == Tmf::kUdpPort);
-        VerifyOrExit(!IsTmfUriDeniedForEndDevice(frameData.GetBytes(), frameData.GetLength()), error = kErrorDrop);
+        error = ApplyTmfVerdict(ip6Header.GetSource(), frameData.GetBytes(), frameData.GetLength());
         break;
     }
 
