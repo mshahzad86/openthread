@@ -490,10 +490,13 @@ void KeyManager::SetPanList(const otPanIdList &aPanIds, uint8_t aEpoch)
 {
     // At most `kMaxListedPans` (`kMaxPans - 1`) PANs: every listed
     // PAN needs a radio key slot next to the router's own PAN.
-    uint8_t    count = Min<uint8_t>(aPanIds.mCount, kMaxListedPans);
+    uint8_t count = Min<uint8_t>(aPanIds.mCount, kMaxListedPans);
+#if OPENTHREAD_FTD
+    // The old list, to move children to the new one (FTD only).
     Mac::PanId oldPanIds[kMaxPans];
     uint8_t    oldCount = mPanIdCount;
     uint8_t    oldEpoch = mEpoch;
+#endif
 
     if ((count == mPanIdCount) && (aEpoch == mEpoch) &&
         (memcmp(mPanIds, aPanIds.mPanIds, count * sizeof(Mac::PanId)) == 0))
@@ -501,7 +504,9 @@ void KeyManager::SetPanList(const otPanIdList &aPanIds, uint8_t aEpoch)
         ExitNow();
     }
 
+#if OPENTHREAD_FTD
     memcpy(oldPanIds, mPanIds, sizeof(oldPanIds));
+#endif
 
     mPanIdCount = count;
     mEpoch      = aEpoch;
