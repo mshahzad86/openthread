@@ -184,7 +184,6 @@ KeyManager::KeyManager(Instance &aInstance)
     mPanIdCount    = 0;
     mEpoch         = 0;
     mPanIdPoolSize = 0;
-    mNextPoolIndex = 0;
     ClearAllBytes(mPanIds);
     ClearAllBytes(mGroupKeyGens);
     ClearAllBytes(mPanKeys);
@@ -489,7 +488,9 @@ void KeyManager::UpdatePanKeyMaterial(void)
 
 void KeyManager::SetPanList(const otPanIdList &aPanIds, uint8_t aEpoch)
 {
-    uint8_t    count = Min<uint8_t>(aPanIds.mCount, kMaxPans);
+    // At most `kMaxListedPans` (`kMaxPans - 1`) PANs: every listed
+    // PAN needs a radio key slot next to the router's own PAN.
+    uint8_t    count = Min<uint8_t>(aPanIds.mCount, kMaxListedPans);
     Mac::PanId oldPanIds[kMaxPans];
     uint8_t    oldCount = mPanIdCount;
     uint8_t    oldEpoch = mEpoch;
@@ -525,6 +526,9 @@ void KeyManager::SetPanList(const otPanIdList &aPanIds, uint8_t aEpoch)
     UpdatePanKeyMaterial();
     Get<Mac::Mac>().UpdateMultiPanIds();
 
+    // PANs recorded from joiner frames belong to the old list.
+    Get<Mac::Mac>().ClearPeerPanIds();
+
 #if OPENTHREAD_FTD
     MoveChildrenToNewPanList(oldPanIds, oldCount, oldEpoch);
 #endif
@@ -539,6 +543,8 @@ void KeyManager::MoveChildrenToNewPanList(const Mac::PanId *aOldPanIds, uint8_t 
     // A group keeps its Group ID when the PAN list or the epoch
     // changes, but may move to another PAN. Its children (told the
     // same thing through their per-PAN Pending Dataset) move with it.
+    // If the group has no PAN in the new list, its children are
+    // evicted (an end device never falls back to the router's PAN0).
 
     for (Child &child : Get<ChildTable>().Iterate(Child::kInStateAnyExceptInvalid))
     {
@@ -560,7 +566,13 @@ void KeyManager::MoveChildrenToNewPanList(const Mac::PanId *aOldPanIds, uint8_t 
             continue;
         }
 
-        IgnoreError(GetPanIdForGroup(groupId, newPanId));
+        if (GetPanIdForGroup(groupId, newPanId) != kErrorNone)
+        {
+            LogMultiPan("Child 0x%04x (group %u) evicted: no PAN for the group in the new list", child.GetRloc16(),
+                        groupId);
+            Get<Mle::Mle>().RemoveNeighbor(child);
+            continue;
+        }
 
         if (newPanId != child.GetPanId())
         {
@@ -779,11 +791,6 @@ void KeyManager::BuildPanIdPool(void)
         mPanIdPoolSize++;
     }
 
-    if (mNextPoolIndex >= mPanIdPoolSize)
-    {
-        mNextPoolIndex = 0;
-    }
-
     LogMultiPan("PanIdPool built: %u entries (router PAN 0x%04x excluded)", mPanIdPoolSize, ownPanId);
 }
 
@@ -815,7 +822,7 @@ Error KeyManager::GetEndDeviceDatasetPanAndKey(const MeshCoP::Dataset &aDataset,
 
     // The group's PAN in the Pending Dataset.
     VerifyOrExit(aDataset.ReadMultiPanList(panIds, epoch) == kErrorNone, error = kErrorNotFound);
-    VerifyOrExit((panIds.mCount > 0) && (panIds.mCount <= kMaxPans) && (groupId <= panIds.mCount),
+    VerifyOrExit((panIds.mCount > 0) && (panIds.mCount <= kMaxListedPans) && (groupId <= panIds.mCount),
                  error = kErrorNotFound);
     aPanId = panIds.mPanIds[(groupId - 1 + epoch) % panIds.mCount];
 
@@ -844,50 +851,66 @@ exit:
 
 void KeyManager::RemoveMultiPanTlvs(MeshCoP::Dataset &aDataset)
 {
-    aDataset.RemoveTlv(MeshCoP::Tlv::kPanIds);
+    // Type 242 was the PAN ID List TLV of an earlier design. It is no
+    // longer used, but a stored Dataset may still have one.
+    static constexpr uint8_t kLegacyPanIdsTlvType = 242;
+
+    aDataset.RemoveTlv(static_cast<MeshCoP::Tlv::Type>(kLegacyPanIdsTlvType));
     aDataset.RemoveTlv(MeshCoP::Tlv::kMultiPanConfig);
 }
 
-#if OPENTHREAD_FTD
-const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved, const void *aContext)
+Error KeyManager::ApplyEndDeviceCredentials(MeshCoP::Dataset &aDataset, Mac::PanId aPanId) const
 {
-    const PanIdAssignment *rval = nullptr;
+    static const uint8_t kSalt[]       = {'M', 'u', 'l', 't', 'i', 'P', 'A', 'N'};
+    static const uint8_t kInfoPrefix[] = {'P', 'S', 'K', 'c'};
 
-    for (uint8_t i = 0; i < mPanIdPoolSize; i++)
+    Error               error = kErrorNone;
+    const MeshCoP::Tlv *tlv;
+
+    // The PSKc becomes a per-PAN decoy. It is not the real PSKc and
+    // cannot be used to derive it.
+
+    if (aDataset.ContainsTlv(MeshCoP::Tlv::kPskc))
     {
-        uint8_t                index     = (mNextPoolIndex + i) % mPanIdPoolSize;
-        const PanIdAssignment &candidate = mPanIdPool[index];
-        bool                   inUse     = false;
+        Crypto::HkdfSha256 hkdf;
+        Crypto::Key        networkKey;
+        uint8_t            info[sizeof(kInfoPrefix) + sizeof(uint16_t)];
+        Pskc               decoy;
 
-        for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
-        {
-            if (child.GetPanId() == candidate.mPanId)
-            {
-                inUse = true;
-                break;
-            }
-        }
+        memcpy(info, kInfoPrefix, sizeof(kInfoPrefix));
+        BigEndian::WriteUint16(aPanId, &info[sizeof(kInfoPrefix)]);
 
-        inUse = inUse || Get<MultiPan::Registry>().IsGroupInUse(GetGroupIdForPan(candidate.mPanId)) ||
-                ((aIsReserved != nullptr) && aIsReserved(aContext, candidate.mPanId));
+        GetNetworkKeyAsCryptoKey(networkKey);
+        hkdf.Extract(kSalt, sizeof(kSalt), networkKey);
+        hkdf.Expand(info, sizeof(info), decoy.m8, Pskc::kSize);
 
-        if (!inUse)
-        {
-            mNextPoolIndex = (index + 1) % mPanIdPoolSize;
-            rval           = &candidate;
-            break;
-        }
+        SuccessOrExit(error = aDataset.Write<MeshCoP::PskcTlv>(decoy));
     }
 
-    if ((rval == nullptr) && (mPanIdCount > 0))
+    // The end device must not be able to obtain the network key
+    // (of the router's own PAN) through the Security Policy.
+
+    tlv = aDataset.FindTlv(MeshCoP::Tlv::kSecurityPolicy);
+
+    if (tlv != nullptr)
     {
-        // Fail closed: the router's own PAN is never a fallback.
-        LogWarn("PAN pool exhausted (%u PANs), no PAN for an end device", mPanIdPoolSize);
+        MeshCoP::SecurityPolicyTlv policyTlv;
+        SecurityPolicy             policy;
+
+        VerifyOrExit(As<MeshCoP::SecurityPolicyTlv>(tlv)->IsValid(), error = kErrorParse);
+
+        policy = As<MeshCoP::SecurityPolicyTlv>(tlv)->GetSecurityPolicy();
+
+        policy.mObtainNetworkKeyEnabled = false;
+
+        policyTlv.Init();
+        policyTlv.SetSecurityPolicy(policy);
+        SuccessOrExit(error = aDataset.WriteTlv(policyTlv));
     }
 
-    return rval;
+exit:
+    return error;
 }
-#endif // OPENTHREAD_FTD
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 

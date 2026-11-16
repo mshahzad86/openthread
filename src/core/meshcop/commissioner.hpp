@@ -47,7 +47,6 @@
 #include "common/locator.hpp"
 #include "common/log.hpp"
 #include "common/non_copyable.hpp"
-#include "common/notifier.hpp"
 #include "common/timer.hpp"
 #include "mac/mac_types.hpp"
 #include "meshcop/secure_transport.hpp"
@@ -69,9 +68,6 @@ class Commissioner : public InstanceLocator, private NonCopyable
 {
     friend class Tmf::Agent;
     friend class Tmf::SecureAgent;
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    friend class ot::Notifier;
-#endif
 
 public:
     /**
@@ -127,16 +123,7 @@ public:
      * @retval kErrorNone     Successfully stopped the Commissioner service.
      * @retval kErrorAlready  Commissioner is already stopped.
      */
-    Error Stop(void)
-    {
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        // An operator stop: this node no longer petitions by itself
-        // (other standby commissioners still do).
-        mStandbyEnabled = false;
-        mStandbyTimer.Stop();
-#endif
-        return Stop(kSendKeepAliveToResign);
-    }
+    Error Stop(void) { return Stop(kSendKeepAliveToResign); }
 
     /**
      * Returns the Commissioner Id.
@@ -170,6 +157,7 @@ public:
      * @retval kErrorNone          Successfully added the Joiner.
      * @retval kErrorNoBufs        No buffers available to add the Joiner.
      * @retval kErrorInvalidState  Commissioner service is not started.
+     * @retval kErrorNotCapable    Multi-PAN is enabled with a non-empty PAN list (a wildcard Joiner is refused).
      */
     Error AddJoinerAny(const char *aPskd, uint32_t aTimeout) { return AddJoiner(nullptr, nullptr, aPskd, aTimeout); }
 
@@ -183,6 +171,7 @@ public:
      * @retval kErrorNone          Successfully added the Joiner.
      * @retval kErrorNoBufs        No buffers available to add the Joiner.
      * @retval kErrorInvalidState  Commissioner service is not started.
+     * @retval kErrorNoBufs        (Multi-PAN) No free group, or the Joiner's group has no end-device PAN.
      */
     Error AddJoiner(const Mac::ExtAddress &aEui64, const char *aPskd, uint32_t aTimeout)
     {
@@ -199,6 +188,7 @@ public:
      * @retval kErrorNone          Successfully added the Joiner.
      * @retval kErrorNoBufs        No buffers available to add the Joiner.
      * @retval kErrorInvalidState  Commissioner service is not started.
+     * @retval kErrorNotCapable    Multi-PAN is enabled with a non-empty PAN list (a Joiner Discerner is refused).
      */
     Error AddJoiner(const JoinerDiscerner &aDiscerner, const char *aPskd, uint32_t aTimeout)
     {
@@ -268,102 +258,48 @@ public:
      * Maps a device's EUI-64 to a Group ID in the group registry.
      *
      * Group `g` uses the PAN calculated from the dataset (`KeyManager::GetPanIdForGroup()`), so every node maps it to
-     * the same PAN. If the device already has a Joiner entry whose PAN changes as a result, that Joiner is
-     * force-detached so it rejoins on the new PAN.
+     * the same PAN. Only the registry is changed (it is written to the Leader with this commissioner's session): a
+     * device that is already onboarded keeps its PAN until it is onboarded again. A Joiner entry of the device that
+     * has not finished joining moves to the group at once.
      *
      * @param[in]  aEui64    The device's IEEE EUI-64.
      * @param[in]  aGroupId  The Group ID (1 ... number of end-device PANs).
      *
      * @retval kErrorNone          Successfully added (or updated) the mapping.
-     * @retval kErrorInvalidArgs   @p aGroupId is not a valid Group ID.
+     * @retval kErrorInvalidArgs   @p aGroupId is not a valid Group ID, or has no end-device PAN.
      * @retval kErrorAlready       @p aGroupId is the solo group of another device.
+     * @retval kErrorInvalidState  The commissioner is not active.
      * @retval kErrorNoBufs        No space left in the group registry.
      */
     Error AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroupId);
 
     /**
-     * Removes a device from its group. The device becomes a solo device (a group of one, with its own Group ID from
-     * this commissioner's solo block) the next time it is resolved. The rest of the group keeps its PAN and key.
+     * Removes a device from the group registry. Its mapping is deleted: routers evict the device if it is attached to
+     * an end-device PAN and refuse it when it tries to attach again. A pending Joiner entry of the device can no
+     * longer join (it has no group) until it is added again.
      *
      * @param[in]  aEui64  The device's IEEE EUI-64.
      *
-     * @retval kErrorNone       Successfully removed the mapping.
-     * @retval kErrorNotFound   @p aEui64 has no group registry entry.
+     * @retval kErrorNone          Successfully removed the mapping.
+     * @retval kErrorNotFound      @p aEui64 has no group registry entry.
+     * @retval kErrorInvalidState  The commissioner is not active.
      */
     Error RemoveGroupMember(const Mac::ExtAddress &aEui64);
 
     /**
-     * Rekeys a group: bumps its key generation, which gives its PAN a new key on every node, and force-detaches each
-     * member that is attached here. The members hold the old key, so they must be commissioned again.
-     *
-     * @param[in]  aGroupId  The Group ID to rekey.
-     *
-     * @retval kErrorNone       Successfully rekeyed the group.
-     * @retval kErrorNotFound   No device uses @p aGroupId.
-     */
-    Error RekeyGroup(uint8_t aGroupId);
-
-    /**
-     * Disbands a group: removes every member's group registry entry (which bumps the group's key generation) and
-     * moves each member with a Joiner entry to its own solo group, force-detaching it.
+     * Deletes a group: removes the registry entry of every member (see `RemoveGroupMember()`).
      *
      * @param[in]  aGroupId  The Group ID to delete.
      *
-     * @retval kErrorNone       Successfully deleted the group.
-     * @retval kErrorNotFound   No device uses @p aGroupId.
+     * @retval kErrorNone          Successfully deleted the group.
+     * @retval kErrorNotFound      No device uses @p aGroupId.
+     * @retval kErrorInvalidState  The commissioner is not active.
      */
     Error DeleteGroup(uint8_t aGroupId);
 
     /**
-     * Sets the block of Group IDs this commissioner gives to solo devices.
-     *
-     * Commissioners that may be active at the same time (e.g. in two partitions) must use disjoint blocks, so their
-     * solo devices never share a Group ID. The default block is every Group ID.
-     *
-     * @param[in] aFirst  The first Group ID of the block (non-zero).
-     * @param[in] aLast   The last Group ID of the block (at least @p aFirst).
-     *
-     * @retval kErrorNone         Successfully set the block.
-     * @retval kErrorInvalidArgs  The block is not valid.
-     */
-    Error SetSoloGroupBlock(uint8_t aFirst, uint8_t aLast);
-
-    /**
-     * Gets the block of Group IDs this commissioner gives to solo devices.
-     *
-     * @param[out] aFirst  The first Group ID of the block.
-     * @param[out] aLast   The last Group ID of the block.
-     */
-    void GetSoloGroupBlock(uint8_t &aFirst, uint8_t &aLast) const
-    {
-        aFirst = mSoloGroupFirst;
-        aLast  = mSoloGroupLast;
-    }
-
-    /**
-     * Enables or disables standby petitioning (enabled by default).
-     *
-     * A standby commissioner is an infrastructure router (router or Leader) that watches the Commissioning Data. When
-     * no commissioner has been active for `kKeepAliveTimeout` (50 s), it petitions after a random delay (0-10 s), so
-     * the network gets a commissioner again after the active one dies. Its state comes from the copied group registry;
-     * pending joiners (PSKd) are not carried over and must be added again. Stopping the commissioner explicitly
-     * (`Stop()`) disables standby petitioning on this node.
-     *
-     * @param[in] aEnabled  TRUE to enable, FALSE to disable.
-     */
-    void SetStandbyEnabled(bool aEnabled);
-
-    /**
-     * Indicates whether standby petitioning is enabled.
-     *
-     * @retval TRUE   Standby petitioning is enabled.
-     * @retval FALSE  Standby petitioning is disabled.
-     */
-    bool IsStandbyEnabled(void) const { return mStandbyEnabled; }
-
-    /**
      * Indicates whether a PAN ID is reserved by a Joiner entry (assigned at `joiner add` time but
-     * possibly not yet attached), so the round-robin allocator must not hand it out.
+     * possibly not yet attached), so a new solo group does not take it.
      *
      * @param[in]  aPanId  The PAN ID to check.
      *
@@ -371,17 +307,6 @@ public:
      * @retval FALSE  No Joiner entry holds @p aPanId.
      */
     bool IsPanReserved(uint16_t aPanId) const;
-
-    /**
-     * Records the operational Extended Address of a child that just got its Child ID Response, on
-     * the finalized Joiner entry it belongs to, so a later group change can find and force-detach
-     * it. The entry is the most recently added finalized one whose assigned PAN is @p aPanId and
-     * that has no child recorded yet. No-op if there is none.
-     *
-     * @param[in]  aExtAddress  The attaching child's Extended Address.
-     * @param[in]  aPanId       The PAN ID the child was assigned.
-     */
-    void RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExtAddress, uint16_t aPanId);
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
@@ -552,10 +477,9 @@ private:
         JoinerPskd mPskd;
         Type       mType;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        uint8_t         mGroupId;             // Group decided at AddJoiner() (group or solo), else kUnboundGroupId.
-        Mac::ExtAddress mLastChildExtAddress; // Set once this Joiner attaches; all-zero until then.
-        uint32_t        mAddSequence;         // Order of add/refresh (latest = expected joiner).
-        bool            mFinalized;           // Joiner Finalize was answered; no longer the expected joiner.
+        uint8_t  mGroupId;     // Group decided at AddJoiner() (group or solo), else kUnboundGroupId.
+        uint32_t mAddSequence; // Order of add/refresh (latest = expected joiner).
+        bool     mFinalized;   // Joiner Finalize was answered; no longer the expected joiner.
 #endif
 
         void CopyToJoinerInfo(otJoinerInfo &aJoiner) const;
@@ -572,15 +496,6 @@ private:
 
     // Builds the per-PAN Steering Data TLV in `aTlv`; returns its size (0 if none).
     uint8_t BuildMultiPanSteeringTlv(uint8_t *aTlv) const;
-
-    static constexpr uint32_t kStandbyMaxJitter = 10 * 1000; // msec
-
-    void HandleNotifierEvents(Events aEvents);
-    void EvaluateStandby(void);
-    void HandleStandbyTimer(void);
-    bool IsAnyCommissionerActive(void) const;
-
-    using StandbyTimer = TimerMilliIn<Commissioner, &Commissioner::HandleStandbyTimer>;
 #endif
 
     Error   Stop(ResignMode aResignMode);
@@ -601,24 +516,24 @@ private:
     // The PAN of the joiner's group, or `kNoAssignedPanId` (no group, or no PAN for it).
     uint16_t GetAssignedPanId(const Joiner &aJoiner) const;
 
-    // Picks a free Group ID from this commissioner's solo block.
+    // Picks a free Group ID (any of 1..max): not in use in the registry, not reserved by a pending Joiner and
+    // with an end-device PAN.
     Error AllocateSoloGroupId(uint8_t &aGroupId) const;
 
     // Resolves (and stores on `aJoiner`) the group a just-(re)added EUI-64 Joiner uses: its
-    // registry group, else a new solo group written to the registry. Force-detaches `aJoiner`
-    // if this changes its PAN.
+    // registry group, else a new solo group written to the registry.
     Error ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &aEui64);
 
-    // Checks that the PAN the joiner is actually on is its assigned PAN, and records it.
-    Error CheckJoinerPanId(Joiner                &aJoiner,
-                           const Mac::ExtAddress &aJoinerId,
-                           uint16_t               aJoinerRloc,
-                           const Coap::Message   &aRelayRx);
+    // Checks that the PAN the joiner is actually on (reported by the Joiner Router in the Relay RX) is its
+    // assigned PAN, and pins it.
+    Error CheckJoinerPanId(Joiner &aJoiner, const Coap::Message &aRelayRx);
 
-    // Evicts `aJoiner`'s last-known attached child (if any) from the child table so it
-    // rediscovers and reattaches on its own. Pure eviction - see design doc §10.4 for the
-    // dataset-propagation dependency this does not itself resolve.
-    void ForceDetachIfAttached(Joiner &aJoiner);
+    // Records in the group registry that the active joiner is onboarded (called when its Joiner Finalize is
+    // accepted); fails if the joiner's group or PAN is no longer the one checked at the start of its session.
+    Error MarkJoinerOnboarding(void);
+
+    // Removes the registry entry of a solo, not yet onboarded device whose Joiner entry never finalized.
+    void ReleaseUnonboardedSoloGroup(const Joiner &aJoiner);
 #endif
 
     void HandleTimer(void);
@@ -663,8 +578,6 @@ private:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     uint32_t mAddSequenceCounter;
     uint16_t mActiveJoinerPanId; // PAN the active joiner's frames arrive on.
-    uint8_t  mSoloGroupFirst;    // Block of Group IDs given to solo devices.
-    uint8_t  mSoloGroupLast;
 #endif
     Joiner                         *mActiveJoiner;
     Ip6::InterfaceIdentifier        mJoinerIid;
@@ -683,11 +596,6 @@ private:
     Callback<JoinerCallback>        mJoinerCallback;
     Callback<EnergyReportCallback>  mEnergyReportCallback;
     Callback<PanIdConflictCallback> mPanIdConflictCallback;
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    bool         mStandbyEnabled;
-    bool         mStartedByStandby;
-    StandbyTimer mStandbyTimer;
-#endif
 };
 
 DeclareTmfHandler(Commissioner, kUriDatasetChanged);

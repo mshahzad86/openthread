@@ -101,7 +101,6 @@ private:
     void OutputPanId(const otOperationalDataset &aDataset);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     void OutputMultiPanConfig(const otOperationalDataset &aDataset);
-    void OutputPanIds(const otOperationalDataset &aDataset);
 #endif
     void OutputPendingTimestamp(const otOperationalDataset &aDataset);
     void OutputPskc(const otOperationalDataset &aDataset);
@@ -118,7 +117,6 @@ private:
     otError ParsePanId(Arg *&aArgs, otOperationalDataset &aDataset);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     otError ParseMultiPanConfig(Arg *&aArgs, otOperationalDataset &aDataset);
-    otError ParsePanIds(Arg *&aArgs, otOperationalDataset &aDataset);
 #endif
     otError ParsePendingTimestamp(Arg *&aArgs, otOperationalDataset &aDataset);
     otError ParsePskc(Arg *&aArgs, otOperationalDataset &aDataset);

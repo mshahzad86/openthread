@@ -934,11 +934,15 @@ void otThreadGetNextHopAndPathCost(otInstance *aInstance,
  */
 typedef struct otMultiPanRegistryEntry
 {
-    otExtAddress mEui64;         ///< The device's IEEE EUI-64.
-    uint8_t      mGroupId;       ///< The device's Group ID.
-    bool         mIsSolo;        ///< TRUE if the device is a solo device (a group of one).
-    otPanId      mPanId;         ///< The group's PAN ID (0xffff if it has none).
-    uint8_t      mKeyGeneration; ///< The group's key generation.
+    otExtAddress mEui64;                ///< The device's IEEE EUI-64.
+    uint8_t      mGroupId;              ///< The device's (target) Group ID.
+    bool         mIsSolo;               ///< TRUE if the device is a solo device (a group of one).
+    otPanId      mPanId;                ///< The target group's PAN ID (0xffff if it has none).
+    uint8_t      mKeyGeneration;        ///< The target group's key generation.
+    uint8_t      mOnboardedGroupId;     ///< The Group ID the device was onboarded on (0 if not onboarded).
+    otExtAddress mExtAddress;           ///< The device's extended address once it joined (all zero if unknown).
+    bool         mIsBound;              ///< TRUE if the device is onboarded and its extended address is known.
+    bool         mIsOnboardingSlotOpen; ///< TRUE if the entry's onboarding slot is open (device may attach).
 } otMultiPanRegistryEntry;
 
 /**

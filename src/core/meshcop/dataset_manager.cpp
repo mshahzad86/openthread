@@ -224,8 +224,9 @@ Error DatasetManager::ApplyConfiguration(const Dataset &aDataset) const
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     {
-        // The end-device PAN list (a range, or the PAN ID list) and the
-        // group mapping epoch. No Multi-PAN TLV means no list.
+        // The end-device PAN list (the range of the Multi-PAN
+        // Configuration TLV) and the group mapping epoch. No Multi-PAN
+        // TLV means no list.
         otPanIdList panIds;
         uint8_t     epoch;
 

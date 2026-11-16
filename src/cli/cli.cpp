@@ -4377,21 +4377,28 @@ exit:
  * @code
  * multipan registry
  * version 7
- * | EUI-64           | Group | Solo | PAN ID | Key Gen |
- * +------------------+-------+------+--------+---------+
- * | f4ce36acc9eebde9 |     5 |    0 | 0x1005 |       0 |
+ * | EUI-64           | Group | Solo | PAN ID | Key Gen | Onb | Bound | Slot | Ext Address      |
+ * +------------------+-------+------+--------+---------+-----+-------+------+------------------+
+ * | f4ce36acc9eebde9 |     5 |    0 | 0x1005 |       0 |   5 |     1 |    0 | 7ab3c21e90d4f658 |
+ * | 3a1f5c72d0e49b86 |     6 |    1 | 0x1006 |       0 |   6 |     0 |    1 |                - |
  * Done
  * @endcode
  * @par
  * Shows this node's copy of the Multi-PAN group registry (EUI-64 -> group -> PAN). Every
  * infrastructure router holds a copy; all copies match once the Leader's latest version is
  * fetched.
+ * @par
+ * `Group` is the device's target group. `Onb` is the group the device was onboarded on (0 if it
+ * is not onboarded). `Bound` is 1 once the device is onboarded and its extended address is known
+ * (`Ext Address`, `-` if unknown). `Slot` is 1 while the entry's onboarding slot is open: a device
+ * with that EUI-64 may attach on the group's PAN, and the first one to attach is bound.
  * @sa otThreadGetNextMultiPanRegistryEntry
  */
 template <> otError Interpreter::Process<Cmd("multipan")>(Arg aArgs[])
 {
-    static const char *const kTitles[]       = {"EUI-64", "Group", "Solo", "PAN ID", "Key Gen"};
-    static const uint8_t     kColumnWidths[] = {18, 7, 6, 8, 9};
+    static const char *const kTitles[]       = {"EUI-64", "Group", "Solo", "PAN ID", "Key Gen",
+                                                "Onb",    "Bound", "Slot", "Ext Address"};
+    static const uint8_t     kColumnWidths[] = {18, 7, 6, 8, 9, 5, 7, 6, 18};
 
     otError                 error    = OT_ERROR_NONE;
     uint16_t                iterator = 0;
@@ -4406,8 +4413,19 @@ template <> otError Interpreter::Process<Cmd("multipan")>(Arg aArgs[])
     {
         OutputFormat("| ");
         OutputExtAddress(entry.mEui64);
-        OutputLine(" | %5u | %4u | 0x%04x | %7u |", entry.mGroupId, entry.mIsSolo, entry.mPanId,
-                   entry.mKeyGeneration);
+        OutputFormat(" | %5u | %4u | 0x%04x | %7u | %3u | %5u | %4u | ", entry.mGroupId, entry.mIsSolo, entry.mPanId,
+                     entry.mKeyGeneration, entry.mOnboardedGroupId, entry.mIsBound, entry.mIsOnboardingSlotOpen);
+
+        if (entry.mIsBound)
+        {
+            OutputExtAddress(entry.mExtAddress);
+        }
+        else
+        {
+            OutputFormat("%16s", "-");
+        }
+
+        OutputLine(" |");
     }
 
 exit:

@@ -499,11 +499,12 @@ bool Mac::IsPanIdInList(PanId aPanId) const { return Get<KeyManager>().IsPanIdIn
 
 bool Mac::FindPeerPanId(const ExtAddress &aExtAddress, PanId &aPanId) const
 {
-    bool found = false;
+    bool      found = false;
+    TimeMilli now   = TimerMilli::GetNow();
 
     for (const PeerPanEntry &entry : mPeerPanEntries)
     {
-        if (entry.mIsValid && (entry.mExtAddress == aExtAddress))
+        if (entry.IsUsable(now) && (entry.mExtAddress == aExtAddress))
         {
             aPanId = entry.mPanId;
             found  = true;
@@ -514,16 +515,46 @@ bool Mac::FindPeerPanId(const ExtAddress &aExtAddress, PanId &aPanId) const
     return found;
 }
 
+void Mac::ClearPeerPanIds(void)
+{
+    ClearAllBytes(mPeerPanEntries);
+    mNextPeerPanEntry = 0;
+}
+
 void Mac::RecordPeerPanId(const ExtAddress &aExtAddress, PanId aPanId)
 {
+    // Records the PAN a joiner uses, only for a sender that is not a
+    // known neighbor and is steered to `aPanId` (its Joiner ID is in
+    // the per-PAN Steering Data). The caller only passes unsecured
+    // frames. Anything else is not remembered, so a device cannot get
+    // frames sent on a PAN it has no business on.
+
     PeerPanEntry *entry = nullptr;
+    TimeMilli     now   = TimerMilli::GetNow();
+
+    VerifyOrExit(Get<NeighborTable>().FindNeighbor(aExtAddress) == nullptr);
+    VerifyOrExit(IsInPanSteeringData(aExtAddress, aPanId));
 
     for (PeerPanEntry &peerPanEntry : mPeerPanEntries)
     {
-        if (peerPanEntry.mIsValid && (peerPanEntry.mExtAddress == aExtAddress))
+        if (peerPanEntry.IsUsable(now) && (peerPanEntry.mExtAddress == aExtAddress))
         {
             entry = &peerPanEntry;
             break;
+        }
+    }
+
+    if (entry == nullptr)
+    {
+        // Reuse an unused or expired entry first.
+
+        for (PeerPanEntry &peerPanEntry : mPeerPanEntries)
+        {
+            if (!peerPanEntry.IsUsable(now))
+            {
+                entry = &peerPanEntry;
+                break;
+            }
         }
     }
 
@@ -535,7 +566,61 @@ void Mac::RecordPeerPanId(const ExtAddress &aExtAddress, PanId aPanId)
 
     entry->mExtAddress = aExtAddress;
     entry->mPanId      = aPanId;
+    entry->mTime       = now;
     entry->mIsValid    = true;
+
+exit:
+    return;
+}
+
+bool Mac::IsInPanSteeringData(const ExtAddress &aJoinerId, PanId aPanId) const
+{
+    // The per-PAN Steering Data TLV of the Network Data: a flags byte,
+    // then repeated entries of PAN ID (2 bytes, big-endian), length
+    // (1 byte) and Steering Data.
+
+    bool           contains = false;
+    const uint8_t *value    = nullptr;
+    uint16_t       length   = 0;
+    uint16_t       offset   = sizeof(uint8_t);
+
+    SuccessOrExit(Get<NetworkData::Leader>().FindMultiPanSteeringData(value, length));
+
+    while (offset + MeshCoP::MultiPanSteeringTlv::kEntryHeaderSize <= length)
+    {
+        MeshCoP::SteeringData steeringData;
+        PanId                 entryPanId;
+        uint8_t               steeringLength;
+
+        entryPanId     = BigEndian::ReadUint16(&value[offset]);
+        steeringLength = value[offset + sizeof(uint16_t)];
+        offset += MeshCoP::MultiPanSteeringTlv::kEntryHeaderSize;
+
+        VerifyOrExit(offset + steeringLength <= length);
+        offset += steeringLength;
+
+        if (entryPanId == aPanId)
+        {
+            contains = (steeringData.Init(steeringLength, &value[offset - steeringLength]) == kErrorNone) &&
+                       steeringData.Contains(aJoinerId);
+            break;
+        }
+    }
+
+exit:
+    return contains;
+}
+
+bool Mac::IsEndDevicePanFrame(const Frame::ParseInfo &aFrameInfo, const ExtAddress &aSrcAddress) const
+{
+    // A frame is on an end-device PAN if it is addressed to one, or if
+    // it is from a child that attached on one.
+
+    KeyManager &keyManager = Get<KeyManager>();
+
+    return keyManager.IsEndDevicePan(DeterminePeerPanId(aSrcAddress)) ||
+           (aFrameInfo.mPanIds.IsDestinationPresent() &&
+            keyManager.IsEndDevicePan(aFrameInfo.mPanIds.GetDestination()));
 }
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
@@ -1780,6 +1865,17 @@ Error Mac::ProcessReceiveSecurity(RxFrame::ParseInfo &aFrameInfo, const Address 
         macKey = DetermineMode1KeyAndSequence(aFrameInfo, DeterminePeerPanId(aSrcAddr.GetExtended()), keySequence);
         VerifyOrExit(macKey != nullptr);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // A frame on an end-device PAN must never advance this node's
+        // key sequence, so drop it if its key sequence is newer than
+        // the current one.
+
+        if (IsEndDevicePanFrame(aFrameInfo, aSrcAddr.GetExtended()))
+        {
+            VerifyOrExit(keySequence <= keyManager.GetCurrentKeySequence());
+        }
+#endif
+
         // If the frame is from a neighbor not in valid state (e.g., it is from a child being
         // restored), skip the key sequence and frame counter checks but continue to verify
         // the tag/MIC. Such a frame is later filtered in `RxDoneTask` which only allows MAC
@@ -2007,12 +2103,13 @@ void Mac::HandleReceivedFrame(RxFrame *aFrame, Error aError)
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         // Multi-PAN: also accept frames for any PAN of the PAN ID list,
-        // and remember the PAN of the sender so replies use it.
+        // and remember the PAN of a joiner sending unsecured frames so
+        // that frames to it use the same PAN.
         if ((panId != kPanIdBroadcast) && (panId != mPanId))
         {
             VerifyOrExit(IsPanIdInList(panId), error = kErrorDestinationAddressFiltered);
 
-            if (frameInfo.mAddrs.mSource.IsExtended())
+            if (frameInfo.mAddrs.mSource.IsExtended() && !frameInfo.mIsSecurityEnabled)
             {
                 RecordPeerPanId(frameInfo.mAddrs.mSource.GetExtended(), panId);
             }

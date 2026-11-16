@@ -1576,9 +1576,6 @@ private:
         Error      AppendDatasetTlv(MeshCoP::Dataset::Type aDatasetType);
         Error      AppendFullOrCompactRouteTlv(uint16_t aDestRloc16);
         Mac::PanId DeterminePanId(const Ip6::Address &aDestination) const;
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-        void SetLeaderWeightingForEndDevicePan(uint16_t aTlvsOffset);
-#endif
     };
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -2423,11 +2420,6 @@ private:
     void     SendAddressRelease(void);
     void     SendMulticastAdvertisement(void);
     void     SendAdvertisement(const Ip6::Address &aDestination);
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    void SendAdvertisement(const Ip6::Address &aDestination, Mac::PanId aPanId);
-    void HandleEndDevicePanAdvertisement(Mac::PanId aPanId);
-    void HandleIslandTimer(void);
-#endif
     void     SendLinkRequest(Router *aRouter);
     Error    SendLinkAccept(const LinkAcceptInfo &aInfo);
     void     SendParentResponse(const ParentResponseInfo &aInfo);
@@ -2556,18 +2548,6 @@ private:
 #endif
 #if OPENTHREAD_CONFIG_MLE_DISCOVERY_SCAN_REQUEST_CALLBACK_ENABLE
     Callback<DiscoveryRequestCallback> mDiscoveryRequestCallback;
-#endif
-
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // C11: end-device PANs on which an "island" partition was heard
-    // (bit `g - 1` for group `g`), answered with our Advertisement.
-    static constexpr uint32_t kIslandAdvertMaxDelay = 1000;  // msec
-    static constexpr uint32_t kIslandAdvertCooldown = 10000; // msec, per round of Advertisements
-
-    using IslandTimer = TimerMilliIn<Mle, &Mle::HandleIslandTimer>;
-
-    IslandTimer mIslandTimer;
-    uint64_t    mIslandGroupMask;
 #endif
 
 #endif // OPENTHREAD_FTD

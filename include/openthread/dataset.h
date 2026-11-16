@@ -203,7 +203,6 @@ typedef struct otOperationalDatasetComponents
     bool mIsMeshLocalPrefixPresent;  ///< TRUE if Mesh Local Prefix is present, FALSE otherwise.
     bool mIsDelayPresent;            ///< TRUE if Delay Timer is present, FALSE otherwise.
     bool mIsPanIdPresent;            ///< TRUE if PAN ID is present, FALSE otherwise.
-    bool mIsPanIdsPresent;           ///< TRUE if Multi-PAN PAN ID list is present, FALSE otherwise.
     bool mIsMultiPanConfigPresent;   ///< TRUE if Multi-PAN configuration is present, FALSE otherwise.
     bool mIsChannelPresent;          ///< TRUE if Channel is present, FALSE otherwise.
     bool mIsPskcPresent;             ///< TRUE if PSKc is present, FALSE otherwise.
@@ -221,12 +220,13 @@ typedef struct otTimestamp
     bool     mAuthoritative;
 } otTimestamp;
 
-#define OT_MAX_PAN_IDS 64 ///< Maximum number of PAN IDs in a Multi-PAN PAN ID list.
+#define OT_MAX_PAN_IDS 63 ///< Maximum number of end-device PAN IDs in a Multi-PAN PAN ID list.
 
 /**
- * Represents the Multi-PAN list of PAN IDs (in addition to the router's own PAN ID).
+ * Represents the Multi-PAN list of end-device PAN IDs (in addition to the router's own PAN ID).
  *
- * The Network Key of each listed PAN is derived from the network key (never configured by hand).
+ * The list is derived from the Multi-PAN Configuration (`otMultiPanConfig`). The Network Key of each listed PAN is
+ * derived from the network key (never configured by hand).
  */
 typedef struct otPanIdList
 {
@@ -237,8 +237,9 @@ typedef struct otPanIdList
 /**
  * Represents the Multi-PAN configuration: the end-device PAN range and the group mapping epoch.
  *
- * If `mPanCount` is non-zero, the end-device PANs are `mPanBase` ... `mPanBase + mPanCount - 1` (and the PAN ID list,
- * if any, is ignored). If it is zero, the PAN ID list gives them.
+ * If `mPanCount` is non-zero (at most #OT_MAX_PAN_IDS), the end-device PANs are `mPanBase` ...
+ * `mPanBase + mPanCount - 1`, which must not include the network's own PAN ID. If it is zero, there are no
+ * end-device PANs.
  *
  * Group `g` (1 ... number of PANs) uses PAN number `(g - 1 + mEpoch) mod (number of PANs)`. Changing the epoch moves
  * every group, so it should only be changed through a Pending Dataset.
@@ -246,7 +247,7 @@ typedef struct otPanIdList
 typedef struct otMultiPanConfig
 {
     otPanId mPanBase;  ///< First end-device PAN ID (when `mPanCount` is non-zero).
-    uint8_t mPanCount; ///< Number of end-device PANs, or zero to use the PAN ID list.
+    uint8_t mPanCount; ///< Number of end-device PANs, or zero for none.
     uint8_t mEpoch;    ///< Group mapping epoch.
 } otMultiPanConfig;
 
@@ -265,7 +266,6 @@ typedef struct otOperationalDataset
     otMeshLocalPrefix              mMeshLocalPrefix;  ///< Mesh Local Prefix
     uint32_t                       mDelay;            ///< Delay Timer
     otPanId                        mPanId;            ///< PAN ID
-    otPanIdList                    mPanIds;           ///< Multi-PAN list of PAN IDs
     otMultiPanConfig               mMultiPanConfig;   ///< Multi-PAN configuration (PAN range, epoch)
     uint16_t                       mChannel;          ///< Channel
     otPskc                         mPskc;             ///< PSKc
@@ -340,7 +340,6 @@ typedef enum otMeshcopTlvType
     OT_MESHCOP_TLV_DISCOVERYREQUEST         = 128, ///< meshcop Discovery Request TLV
     OT_MESHCOP_TLV_DISCOVERYRESPONSE        = 129, ///< meshcop Discovery Response TLV
     OT_MESHCOP_TLV_JOINERADVERTISEMENT      = 241, ///< meshcop Joiner Advertisement TLV (experimental)
-    OT_MESHCOP_TLV_PANIDS                   = 242, ///< meshcop Multi-PAN PAN ID List TLV (experimental)
     OT_MESHCOP_TLV_MULTIPAN_CONFIG          = 244, ///< meshcop Multi-PAN Configuration TLV (experimental)
     OT_MESHCOP_TLV_MULTIPAN_JOINER_PANID    = 245, ///< meshcop Multi-PAN Joiner PAN ID TLV (experimental)
     OT_MESHCOP_TLV_MULTIPAN_STEERING        = 246, ///< meshcop Multi-PAN per-PAN Steering Data TLV (experimental)

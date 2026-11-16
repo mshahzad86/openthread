@@ -45,6 +45,7 @@
 #include "common/owned_ptr.hpp"
 #include "common/tasklet.hpp"
 #include "common/time_ticker.hpp"
+#include "common/timer.hpp"
 #include "mac/channel_mask.hpp"
 #include "mac/data_poll_sender.hpp"
 #include "mac/mac.hpp"
@@ -466,10 +467,37 @@ private:
         kTmfRefuseSolicit, // Address Solicit: drop it and refuse it ("no address available").
     };
 
-    Error             FilterMultiPanDatagram(const Message &aMessage);
-    Error             FilterMultiPanMeshFrame(const RxInfo &aRxInfo);
-    Error             ApplyTmfVerdict(const Ip6::Address &aSource, const uint8_t *aCoap, uint16_t aLength);
-    static TmfVerdict ClassifyTmfRequestFromEndDevice(const uint8_t *aCoap, uint16_t aLength);
+    // A first fragment of a Mesh Header frame from an end-device PAN that was let through.
+    struct MultiPanFragmentRecord
+    {
+        bool      mInUse = false;
+        uint16_t  mMeshSource;
+        uint16_t  mDatagramTag;
+        uint16_t  mDatagramSize;
+        uint16_t  mMinOffset; // Smallest datagram offset a next fragment may have.
+        TimeMilli mTime;
+    };
+
+    static constexpr uint8_t  kMultiPanMaxFragmentRecords     = 8;
+    static constexpr uint32_t kMultiPanFragmentRecordLifetime = 5000; // msec.
+
+    Error             FilterMultiPanDatagram(const Message &aMessage, const Mac::Address &aMacSource);
+    Error             FilterMultiPanMeshFrame(const RxInfo &aRxInfo, const Mac::Address &aNeighborMacSource);
+    Error             ApplyTmfVerdict(const Ip6::Address &aSource,
+                                      const uint8_t      *aCoap,
+                                      uint16_t            aReadLength,
+                                      uint16_t            aTotalLength);
+    Child            *FindMultiPanSender(const Mac::Address &aMacSource, Mac::PanId aPanId);
+    bool              IsMultiPanPortBlocked(uint16_t aPort) const;
+    void              RecordMultiPanFirstFragment(uint16_t                      aMeshSource,
+                                                  const Lowpan::FragmentHeader &aFragmentHeader,
+                                                  uint16_t                      aCoveredLength);
+    Error             CheckMultiPanNextFragment(uint16_t                      aMeshSource,
+                                                const Lowpan::FragmentHeader &aFragmentHeader) const;
+    static bool       IsMultiPanSourceAllowed(const Child &aChild, const Ip6::Address &aSource);
+    static TmfVerdict ClassifyTmfRequestFromEndDevice(const uint8_t *aCoap,
+                                                      uint16_t       aReadLength,
+                                                      uint16_t       aTotalLength);
 #endif
     void ClearReassemblyList(void);
     Error RemoveUnsecureReassemblyMessage(EvictReason aEvictReason);
@@ -585,6 +613,10 @@ private:
 #endif
 
     TxTask mScheduleTransmissionTask;
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    MultiPanFragmentRecord mMultiPanFragmentRecords[kMultiPanMaxFragmentRecords];
+#endif
 
     Counters mCounters;
 

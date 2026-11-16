@@ -208,19 +208,27 @@ public:
     bool IsPanIdInList(PanId aPanId) const;
 
     /**
-     * Gets the Multi-PAN PAN ID recently seen on frames from a peer that is not (yet) a child.
+     * Gets the Multi-PAN PAN ID recently seen on frames from a joiner.
      *
-     * When a frame addressed to one of the listed PANs is received from an Extended Address, that PAN is remembered
-     * for the sender, so replies to it (e.g. to a joiner, or to a device attaching with a pre-configured dataset)
-     * go out on the same PAN.
+     * When an unsecured frame addressed to one of the listed PANs is received from an Extended Address that is not a
+     * known neighbor, and the per-PAN Steering Data of that PAN (Network Data) contains the Extended Address (a Joiner
+     * ID), the PAN is remembered for the sender. This is only used for frames sent to a joiner (e.g. by the message
+     * framer), so they go out on the PAN the joiner uses. An entry is ignored once it is older than two minutes.
      *
      * @param[in]  aExtAddress  The peer's Extended Address.
      * @param[out] aPanId       The PAN ID last seen from @p aExtAddress.
      *
      * @retval TRUE   Found a PAN ID for @p aExtAddress, @p aPanId is updated.
-     * @retval FALSE  No PAN ID is known for @p aExtAddress.
+     * @retval FALSE  No (recent) PAN ID is known for @p aExtAddress.
      */
     bool FindPeerPanId(const ExtAddress &aExtAddress, PanId &aPanId) const;
+
+    /**
+     * Clears the PAN IDs recorded for peers (see `FindPeerPanId()`).
+     *
+     * Called when the Multi-PAN PAN list or epoch changes.
+     */
+    void ClearPeerPanIds(void);
 #endif
 
 #if OPENTHREAD_FTD
@@ -742,6 +750,8 @@ private:
     PanId              DeterminePeerPanId(const ExtAddress &aExtAddress) const;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     void RecordPeerPanId(const ExtAddress &aExtAddress, PanId aPanId);
+    bool IsInPanSteeringData(const ExtAddress &aJoinerId, PanId aPanId) const;
+    bool IsEndDevicePanFrame(const Frame::ParseInfo &aFrameInfo, const ExtAddress &aSrcAddress) const;
 #endif
 
     void     UpdateIdleMode(void);
@@ -830,12 +840,16 @@ private:
     ChannelMask mScanChannelMask;
     uint8_t     mMaxFrameRetriesDirect;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    static constexpr uint8_t kNumPeerPanEntries = 16;
+    static constexpr uint8_t  kNumPeerPanEntries    = 16;
+    static constexpr uint32_t kPeerPanEntryLifetime = 120 * 1000; // In msec.
 
     struct PeerPanEntry
     {
+        bool IsUsable(TimeMilli aNow) const { return mIsValid && ((aNow - mTime) < kPeerPanEntryLifetime); }
+
         ExtAddress mExtAddress;
         PanId      mPanId;
+        TimeMilli  mTime;
         bool       mIsValid;
     };
 

@@ -96,10 +96,6 @@ Mle::Mle(Instance &aInstance)
     , mRouterTable(aInstance)
     , mRoleTransitioner(aInstance)
     , mTxChallengeTable(aInstance)
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    , mIslandTimer(aInstance)
-    , mIslandGroupMask(0)
-#endif
 #endif // OPENTHREAD_FTD
 {
     mParent.Init(aInstance);
@@ -1448,7 +1444,6 @@ bool Mle::IsMleCommandAllowedFromEndDevice(uint8_t aCommand) const
     case kCommandChildUpdateRequest:
     case kCommandChildUpdateResponse:
     case kCommandDataRequest:
-    case kCommandAnnounce:
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
     case kCommandLinkMetricsManagementRequest:
     case kCommandLinkProbe:
@@ -1707,18 +1702,22 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
     // A message secured with an end-device (group) PAN's key comes from
     // a device that may only be a child: drop every router-role command
     // (Link Request / Accept, Advertisement, ...). PAN0 is not affected.
-    if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()) && !IsMleCommandAllowedFromEndDevice(command))
+    if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()))
     {
-        if (command == kCommandAdvertisement)
+        if (!IsMleCommandAllowedFromEndDevice(command))
         {
-            // Stock end devices that lost every infrastructure parent
-            // formed a partition of their own on their group PAN: pull
-            // them back (C11).
-            HandleEndDevicePanAdvertisement(aMessage.GetPanId());
+            LogDebg("Multi-PAN: dropped MLE command %u from end-device PAN 0x%04x", command, aMessage.GetPanId());
+            ExitNow();
         }
 
-        LogDebg("Multi-PAN: dropped MLE command %u from end-device PAN 0x%04x", command, aMessage.GetPanId());
-        ExitNow();
+        // An end-device PAN never moves this node's key sequence: a
+        // message with a larger key sequence is dropped (C2).
+        if (keySequence > Get<KeyManager>().GetCurrentKeySequence())
+        {
+            LogNote("Multi-PAN: dropped MLE command %u with key seq %lu from end-device PAN 0x%04x", command,
+                    ToUlong(keySequence), aMessage.GetPanId());
+            ExitNow();
+        }
     }
 #endif
 
@@ -1727,6 +1726,21 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
                                                     : mNeighborTable.FindNeighbor(extAddr);
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    if ((neighbor != nullptr) && Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()))
+    {
+        // A message of an end-device PAN may only come from a child
+        // that is on that very PAN (C3). A router neighbor, or a child
+        // of another PAN with the same address, is dropped.
+        VerifyOrExit(mChildTable.Contains(*neighbor), error = kErrorDrop);
+
+        {
+            const Child &peerChild = static_cast<const Child &>(*neighbor);
+
+            VerifyOrExit((peerChild.GetPanId() == 0) || (peerChild.GetPanId() == aMessage.GetPanId()),
+                         error = kErrorDrop);
+        }
+    }
+
     if ((neighbor != nullptr) && mChildTable.Contains(*neighbor))
     {
         Child &child = static_cast<Child &>(*neighbor);
@@ -1754,8 +1768,14 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
         // `neighbor` to perform security processing (frame counter
         // and key sequence checks) for messages from such neighbors.
 
-        neighbor         = mNeighborTable.FindRxOnlyNeighborRouter(extAddr);
-        isNeighborRxOnly = true;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // An end-device PAN is never a router peer.
+        if (!Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()))
+#endif
+        {
+            neighbor         = mNeighborTable.FindRxOnlyNeighborRouter(extAddr);
+            isNeighborRxOnly = true;
+        }
     }
 #endif
 
@@ -1980,6 +2000,11 @@ void Mle::ProcessKeySequence(RxInfo &aRxInfo)
     KeyManager::KeySeqUpdateFlags flags = 0;
 
     VerifyOrExit(aRxInfo.mKeySequence > Get<KeyManager>().GetCurrentKeySequence());
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // A message of an end-device PAN never moves our key sequence (C2).
+    VerifyOrExit(!Get<KeyManager>().IsEndDevicePan(aRxInfo.mMessage.GetPanId()));
+#endif
 
     isNextKeySeq = (aRxInfo.mKeySequence - Get<KeyManager>().GetCurrentKeySequence() == 1);
 
@@ -3992,14 +4017,6 @@ Error Mle::TxMessage::SendTo(const Ip6::Address &aDestination)
         Write(offset, authData.mSecurityHeader);
         offset += sizeof(SecurityHeader);
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-        if (Get<KeyManager>().IsEndDevicePan(DeterminePanId(aDestination)))
-        {
-            // TLVs start after the command byte.
-            SetLeaderWeightingForEndDevicePan(offset + sizeof(uint8_t));
-        }
-#endif
-
         authData.mSenderAddr   = messageInfo.GetSockAddr();
         authData.mReceiverAddr = messageInfo.GetPeerAddr();
 
@@ -4014,40 +4031,6 @@ Error Mle::TxMessage::SendTo(const Ip6::Address &aDestination)
 exit:
     return error;
 }
-
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-void Mle::TxMessage::SetLeaderWeightingForEndDevicePan(uint16_t aTlvsOffset)
-{
-    // C11: the Leader Data told to a device on an end-device PAN has
-    // the highest weighting, so a stock router-eligible device always
-    // finds our partition better than one formed by end devices alone
-    // (Thread compares the weighting first): it attaches to us as a
-    // child (and C10 keeps it a child) instead of staying on its own.
-    // Our own partition ID is kept: we never claim to be part of the
-    // end devices' partition.
-
-    static constexpr uint8_t kWeighting = 255;
-
-    uint16_t offset = aTlvsOffset;
-    Tlv      tlv;
-
-    while (Read(offset, tlv) == kErrorNone)
-    {
-        if (tlv.GetType() == Tlv::kLeaderData)
-        {
-            if (tlv.GetLength() >= sizeof(LeaderDataTlvValue))
-            {
-                // Value: Partition ID (4 bytes), then the weighting.
-                Write<uint8_t>(offset + sizeof(Tlv) + sizeof(uint32_t), kWeighting);
-            }
-
-            break;
-        }
-
-        offset += sizeof(Tlv) + tlv.GetLength();
-    }
-}
-#endif
 
 Mac::PanId Mle::TxMessage::DeterminePanId(const Ip6::Address &aDestination) const
 {

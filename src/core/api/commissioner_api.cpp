@@ -122,34 +122,9 @@ otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddres
     return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().RemoveGroupMember(AsCoreType(aEui64));
 }
 
-otError otCommissionerRekeyGroup(otInstance *aInstance, uint8_t aGroupId)
-{
-    return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().RekeyGroup(aGroupId);
-}
-
 otError otCommissionerDeleteGroup(otInstance *aInstance, uint8_t aGroupId)
 {
     return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().DeleteGroup(aGroupId);
-}
-
-otError otCommissionerSetSoloGroupBlock(otInstance *aInstance, uint8_t aFirst, uint8_t aLast)
-{
-    return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().SetSoloGroupBlock(aFirst, aLast);
-}
-
-void otCommissionerGetSoloGroupBlock(otInstance *aInstance, uint8_t *aFirst, uint8_t *aLast)
-{
-    AsCoreType(aInstance).Get<MeshCoP::Commissioner>().GetSoloGroupBlock(*aFirst, *aLast);
-}
-
-void otCommissionerSetStandbyEnabled(otInstance *aInstance, bool aEnabled)
-{
-    AsCoreType(aInstance).Get<MeshCoP::Commissioner>().SetStandbyEnabled(aEnabled);
-}
-
-bool otCommissionerIsStandbyEnabled(otInstance *aInstance)
-{
-    return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().IsStandbyEnabled();
 }
 #endif
 

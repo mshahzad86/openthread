@@ -54,18 +54,11 @@ Commissioner::Commissioner(Instance &aInstance)
     , mJoinerExpirationTimer(aInstance)
     , mTimer(aInstance)
     , mJoinerSessionTimer(aInstance)
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    , mStandbyEnabled(true)
-    , mStartedByStandby(false)
-    , mStandbyTimer(aInstance)
-#endif
 {
     ClearAllBytes(mJoiners);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     mAddSequenceCounter = 0;
     mActiveJoinerPanId  = kNoAssignedPanId;
-    mSoloGroupFirst     = 1;
-    mSoloGroupLast      = MultiPan::Registry::kMaxGroupId;
 #endif
 
     mCommissionerAloc.InitAsThreadOriginMeshLocal();
@@ -276,6 +269,10 @@ void Commissioner::RemoveJoinerEntry(Commissioner::Joiner &aJoiner)
         mActiveJoiner = nullptr;
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    ReleaseUnonboardedSoloGroup(joinerCopy);
+#endif
+
     SendCommissionerSet();
 
     LogJoinerEntry("Removed", joinerCopy);
@@ -287,24 +284,6 @@ Error Commissioner::Start(StateCallback aStateCallback, JoinerCallback aJoinerCa
     Error error = kErrorNone;
 
     VerifyOrExit(Get<Mle::Mle>().IsAttached(), error = kErrorInvalidState);
-
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    if ((mState != kStateDisabled) && mStartedByStandby)
-    {
-        // Started on its own as a standby commissioner: the app takes
-        // it over (its callbacks from now on).
-        mStateCallback.Set(aStateCallback, aCallbackContext);
-        mJoinerCallback.Set(aJoinerCallback, aCallbackContext);
-        mStartedByStandby = false;
-        mStandbyEnabled   = true;
-        LogInfo("Standby commissioner taken over by the app");
-        ExitNow();
-    }
-
-    mStandbyEnabled = true;
-    mStandbyTimer.Stop();
-#endif
-
     VerifyOrExit(mState == kStateDisabled, error = kErrorAlready);
 
     SuccessOrExit(error = Get<Tmf::SecureAgent>().Open(SendRelayTransmit, this));
@@ -468,6 +447,12 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
 
     VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // An end device needs its own group (an EUI-64) to be placed on a PAN: a wildcard or a Joiner Discerner
+    // entry is refused while there is a PAN list.
+    VerifyOrExit((aEui64 != nullptr) || (Get<KeyManager>().GetPanIdCount() == 0), error = kErrorNotCapable);
+#endif
+
     if (aDiscerner != nullptr)
     {
         VerifyOrExit(aDiscerner->IsValid(), error = kErrorInvalidArgs);
@@ -495,7 +480,6 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
         // A reused slot may still carry a previous occupant's group assignment;
         // a brand-new entry always starts ungrouped.
         joiner->mGroupId = kUnboundGroupId;
-        joiner->mLastChildExtAddress.Clear();
     }
 
     // Every (re-)add makes this entry the one the Joiner Router expects next, and puts it back
@@ -522,10 +506,10 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
     }
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    if (aEui64 != nullptr)
+    if ((aEui64 != nullptr) && (Get<KeyManager>().GetPanIdCount() > 0))
     {
-        // Group lookup and PAN decision: a wildcard `*` or `JoinerDiscerner` entry has
-        // no single EUI-64 to look up, so it's left ungrouped.
+        // Group lookup and PAN decision. Without a PAN list (stock behavior), or for a wildcard `*` or
+        // `JoinerDiscerner` entry (which has no single EUI-64 to look up), the entry is left ungrouped.
         error = ResolveJoinerPanId(*joiner, *aEui64);
 
         if (error != kErrorNone)
@@ -574,47 +558,33 @@ uint16_t Commissioner::GetAssignedPanId(const Joiner &aJoiner) const
 
 Error Commissioner::AllocateSoloGroupId(uint8_t &aGroupId) const
 {
-    // A solo device is a group of one. Its Group ID comes from this
-    // commissioner's own block, so two commissioners (e.g. one per
-    // partition) never give the same Group ID to different devices.
+    // A solo device is a group of one. Its Group ID is any Group ID that
+    // is free: not in use in the registry (as a target or an onboarded
+    // group), not reserved by a pending Joiner, and with a PAN.
 
-    Error   error = kErrorNoBufs;
-    uint8_t last  = Min(mSoloGroupLast, Get<KeyManager>().GetMaxGroupId());
+    Error   error      = kErrorNoBufs;
+    uint8_t maxGroupId = Get<KeyManager>().GetMaxGroupId();
 
-    for (uint16_t groupId = mSoloGroupFirst; groupId <= last; groupId++)
+    for (uint16_t groupId = 1; groupId <= maxGroupId; groupId++)
     {
         Mac::PanId panId;
-        bool       inUse = false;
 
         if (Get<MultiPan::Registry>().IsGroupInUse(static_cast<uint8_t>(groupId)) ||
-            (Get<KeyManager>().GetPanIdForGroup(static_cast<uint8_t>(groupId), panId) != kErrorNone))
+            (Get<KeyManager>().GetPanIdForGroup(static_cast<uint8_t>(groupId), panId) != kErrorNone) ||
+            IsPanReserved(panId))
         {
             continue;
         }
 
-        // A device without an EUI-64 (wildcard joiner) is on a PAN
-        // without being in the registry: skip PANs with children here.
-        for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
-        {
-            if (child.GetPanId() == panId)
-            {
-                inUse = true;
-                break;
-            }
-        }
-
-        if (!inUse && !IsPanReserved(panId))
-        {
-            aGroupId = static_cast<uint8_t>(groupId);
-            error    = kErrorNone;
-            break;
-        }
+        aGroupId = static_cast<uint8_t>(groupId);
+        error    = kErrorNone;
+        break;
     }
 
     if (error != kErrorNone)
     {
         // Fail closed: an end device never falls back to PAN0.
-        LogWarn("No free solo Group ID in block %u-%u", mSoloGroupFirst, last);
+        LogWarn("No free solo Group ID (1-%u)", maxGroupId);
     }
 
     return error;
@@ -627,11 +597,10 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
     // Response before the joiner can be identified, and the joiner
     // keeps whatever PAN it was told.
 
-    Error               error         = kErrorNone;
-    MultiPan::Registry &registry      = Get<MultiPan::Registry>();
-    uint16_t            previousPanId = GetAssignedPanId(aJoiner);
-    uint8_t             groupId       = registry.FindGroupId(aEui64);
-    Mac::PanId          newPanId;
+    Error               error    = kErrorNone;
+    MultiPan::Registry &registry = Get<MultiPan::Registry>();
+    uint8_t             groupId  = registry.FindGroupId(aEui64);
+    Mac::PanId          panId;
 
     if (groupId == kUnboundGroupId)
     {
@@ -641,7 +610,7 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
         SuccessOrExit(error = registry.SetMember(aEui64, groupId, /* aSolo */ true));
     }
 
-    if (Get<KeyManager>().GetPanIdForGroup(groupId, newPanId) != kErrorNone)
+    if (Get<KeyManager>().GetPanIdForGroup(groupId, panId) != kErrorNone)
     {
         LogWarn("Group %u has no end-device PAN (PAN list too short?)", groupId);
         ExitNow(error = kErrorNoBufs);
@@ -649,14 +618,7 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
 
     aJoiner.mGroupId = groupId;
 
-    LogMultiPan("ResolveJoinerPanId: groupId=%u prevPan=0x%04x newPan=0x%04x", groupId, previousPanId, newPanId);
-
-    // A device that already had a *different* PAN gets force-detached
-    // so it reattaches under the new one.
-    if ((previousPanId != kNoAssignedPanId) && (newPanId != previousPanId))
-    {
-        ForceDetachIfAttached(aJoiner);
-    }
+    LogMultiPan("ResolveJoinerPanId: groupId=%u pan=0x%04x", groupId, panId);
 
 exit:
     return error;
@@ -673,7 +635,6 @@ uint8_t Commissioner::BuildMultiPanSteeringTlv(uint8_t *aTlv) const
     Mac::PanId pans[kMaxSteeringPans];
     uint32_t   firstSeqs[kMaxSteeringPans];
     uint8_t    numPans = 0;
-    uint8_t    flags   = 0;
     uint8_t    length  = 0;
     uint8_t   *value   = &aTlv[sizeof(Tlv)];
 
@@ -691,8 +652,7 @@ uint8_t Commissioner::BuildMultiPanSteeringTlv(uint8_t *aTlv) const
 
         if (panId == kNoAssignedPanId)
         {
-            // Wildcard / discerner joiner: one round-robin response.
-            flags |= MultiPanSteeringTlv::kFlagOtherJoiners;
+            // A joiner with no PAN (wildcard, discerner, or without a group) gets no response.
             continue;
         }
 
@@ -737,9 +697,9 @@ uint8_t Commissioner::BuildMultiPanSteeringTlv(uint8_t *aTlv) const
         firstSeqs[index] = joiner.mAddSequence;
     }
 
-    VerifyOrExit((numPans > 0) || (flags != 0));
+    VerifyOrExit(numPans > 0);
 
-    value[length++] = flags;
+    value[length++] = 0; // Flags: none.
 
     for (uint8_t i = 0; i < numPans; i++)
     {
@@ -793,120 +753,120 @@ bool Commissioner::IsPanReserved(uint16_t aPanId) const
     return reserved;
 }
 
-void Commissioner::RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExtAddress, uint16_t aPanId)
+Error Commissioner::CheckJoinerPanId(Joiner &aJoiner, const Coap::Message &aRelayRx)
 {
-    Joiner         *target = nullptr;
-    Mac::ExtAddress noChildAddress;
-
-    noChildAddress.Clear();
-
-    for (Joiner &joiner : mJoiners)
-    {
-        if ((joiner.mType == Joiner::kTypeUnused) || !joiner.mFinalized || (GetAssignedPanId(joiner) != aPanId) ||
-            (joiner.mLastChildExtAddress != noChildAddress))
-        {
-            continue;
-        }
-
-        if ((target == nullptr) || (joiner.mAddSequence > target->mAddSequence))
-        {
-            target = &joiner;
-        }
-    }
-
-    if (target != nullptr)
-    {
-        target->mLastChildExtAddress = aExtAddress;
-    }
-}
-
-void Commissioner::ForceDetachIfAttached(Joiner &aJoiner)
-{
-    Mac::ExtAddress noChildAddress;
-
-    noChildAddress.Clear();
-
-    if (aJoiner.mLastChildExtAddress != noChildAddress)
-    {
-        Child *child = Get<ChildTable>().FindChild(aJoiner.mLastChildExtAddress, Child::kInStateValid);
-
-        if (child != nullptr)
-        {
-            Get<Mle::Mle>().RemoveNeighbor(*child);
-            LogInfo("Force-detached previously joined child following a group PAN change");
-        }
-        // If not found, the device isn't currently attached - nothing to evict. It will
-        // pick up its new group PAN the next time it does attach.
-    }
-
-    aJoiner.mLastChildExtAddress.Clear();
-}
-
-Error Commissioner::CheckJoinerPanId(Joiner                &aJoiner,
-                                     const Mac::ExtAddress &aJoinerId,
-                                     uint16_t               aJoinerRloc,
-                                     const Coap::Message   &aRelayRx)
-{
-    // Determines the PAN the joiner's frames actually arrive on (C2),
-    // and only accepts the session if it is the joiner's assigned PAN.
-    // Without a Multi-PAN list there is nothing to check (stock).
+    // Determines the PAN the joiner's frames actually arrive on, from the
+    // Joiner PAN ID TLV of the Relay RX (the Joiner Router sets it from
+    // the received frame), and only accepts the session if it is the
+    // joiner's assigned PAN. Without a Multi-PAN list there is nothing to
+    // check (stock).
 
     Error      error = kErrorNone;
     Mac::PanId actualPanId;
-    bool       found;
+    Mac::PanId assignedPanId;
 
     mActiveJoinerPanId = kNoAssignedPanId;
 
     VerifyOrExit(Get<KeyManager>().GetPanIdCount() > 0);
 
-    if (Tlv::Find<MultiPanJoinerPanIdTlv>(aRelayRx, actualPanId) == kErrorNone)
+    if (aJoiner.mType != Joiner::kTypeEui64)
     {
-        // The Joiner Router (this node or another) reports the PAN.
-        found = true;
-    }
-    else if (aJoinerRloc == Get<Mle::Mle>().GetRloc16())
-    {
-        // This node is the Joiner Router: its MAC saw the frames.
-        found = Get<Mac::Mac>().FindPeerPanId(aJoinerId, actualPanId);
-    }
-    else
-    {
-        found = false;
-    }
-
-    if (!found || !Get<KeyManager>().IsEndDevicePan(actualPanId))
-    {
-        LogWarn("Joiner's PAN is unknown or not an end-device PAN; dropping session");
+        LogWarn("Joiner without an EUI-64 is refused while there is a PAN list; dropping session");
         ExitNow(error = kErrorSecurity);
     }
 
-    if ((GetAssignedPanId(aJoiner) != kNoAssignedPanId) && (actualPanId != GetAssignedPanId(aJoiner)))
+    assignedPanId = GetAssignedPanId(aJoiner);
+
+    if (assignedPanId == kNoAssignedPanId)
     {
-        // Drop this attempt. Making this joiner the expected one means its retry will be
-        // advertised the right PAN.
-        aJoiner.mAddSequence = ++mAddSequenceCounter;
-        LogMultiPan("PAN mismatch: joiner is assigned 0x%04x but is on 0x%04x; dropping session",
-                    GetAssignedPanId(aJoiner), actualPanId);
+        LogWarn("Joiner has no assigned PAN; dropping session");
         ExitNow(error = kErrorSecurity);
+    }
+
+    if (Tlv::Find<MultiPanJoinerPanIdTlv>(aRelayRx, actualPanId) != kErrorNone)
+    {
+        LogWarn("Joiner's PAN is not reported; dropping session");
+        ExitNow(error = kErrorSecurity);
+    }
+
+    if (actualPanId != assignedPanId)
+    {
+        LogMultiPan("PAN mismatch: joiner is assigned 0x%04x but is on 0x%04x; dropping session", assignedPanId,
+                    actualPanId);
+        ExitNow(error = kErrorSecurity);
+    }
+
+    // One onboarding per group at a time.
+    if (Get<MultiPan::Registry>().IsOnboardingSlotOpenForOther(aJoiner.mGroupId, aJoiner.mSharedId.mEui64))
+    {
+        LogWarn("Another joiner of group %u is being onboarded; dropping session", aJoiner.mGroupId);
+        ExitNow(error = kErrorBusy);
     }
 
     mActiveJoinerPanId = actualPanId;
-    LogMultiPan("Joiner session on PAN 0x%04x (assigned 0x%04x)", actualPanId, GetAssignedPanId(aJoiner));
+    LogMultiPan("Joiner session on PAN 0x%04x", actualPanId);
 
 exit:
     return error;
+}
+
+Error Commissioner::MarkJoinerOnboarding(void)
+{
+    // Called when a Joiner Finalize is accepted: the joiner is about to
+    // be entrusted with the key of its group's PAN, so the group registry
+    // must say that it is onboarded on it (opening an onboarding slot
+    // for the router that admits it).
+
+    Error error = kErrorNone;
+
+    VerifyOrExit(Get<KeyManager>().GetPanIdCount() > 0);
+
+    // The joiner must still be the one that was checked at the start of the session: same PAN and group.
+    VerifyOrExit((mActiveJoiner != nullptr) && (mActiveJoiner->mType == Joiner::kTypeEui64) &&
+                     (mActiveJoinerPanId != kNoAssignedPanId) &&
+                     (mActiveJoinerPanId == GetAssignedPanId(*mActiveJoiner)),
+                 error = kErrorSecurity);
+
+    SuccessOrExit(error = Get<MultiPan::Registry>().MarkOnboarding(mActiveJoiner->mSharedId.mEui64,
+                                                                    mActiveJoiner->mGroupId));
+
+exit:
+    LogWarnOnError(error, "mark joiner onboarding");
+    return error;
+}
+
+void Commissioner::ReleaseUnonboardedSoloGroup(const Joiner &aJoiner)
+{
+    // A device that never got onboarded (its Joiner entry timed out,
+    // was removed or was rejected) and has only a solo group of its own
+    // gives that group back.
+
+    const MultiPan::Registry::Entry *entry;
+
+    VerifyOrExit((mState == kStateActive) && (aJoiner.mType == Joiner::kTypeEui64));
+
+    entry = Get<MultiPan::Registry>().FindEntry(aJoiner.mSharedId.mEui64);
+    VerifyOrExit((entry != nullptr) && entry->IsSolo() && !entry->IsOnboarded());
+
+    LogInfo("Removing the solo group of %s: never onboarded", aJoiner.mSharedId.mEui64.ToString().AsCString());
+    IgnoreError(Get<MultiPan::Registry>().RemoveMember(aJoiner.mSharedId.mEui64));
+
+exit:
+    return;
 }
 
 Error Commissioner::AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroupId)
 {
     Error               error    = kErrorNone;
     MultiPan::Registry &registry = Get<MultiPan::Registry>();
+    Mac::PanId          panId;
     Joiner             *joiner;
 
     // Registry changes are written to the Leader with this
     // commissioner's session: only an active commissioner can make them.
     VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
-    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= Get<KeyManager>().GetMaxGroupId()),
+    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= Get<KeyManager>().GetMaxGroupId()) &&
+                     (Get<KeyManager>().GetPanIdForGroup(aGroupId, panId) == kErrorNone),
                  error = kErrorInvalidArgs);
 
     // A solo device's Group ID is its alone.
@@ -914,17 +874,17 @@ Error Commissioner::AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroup
 
     SuccessOrExit(error = registry.SetMember(aEui64, aGroupId, /* aSolo */ false));
 
-    // A device that already has a Joiner entry moves to the group's PAN
-    // (force-detached if its PAN changes).
+    // A device that has a pending Joiner entry joins on the group's PAN.
+    // An onboarded device keeps its PAN until it is onboarded again.
     joiner = FindJoinerEntry(&aEui64);
 
-    if (joiner != nullptr)
+    if ((joiner != nullptr) && !joiner->mFinalized)
     {
-        IgnoreError(ResolveJoinerPanId(*joiner, aEui64));
+        joiner->mGroupId = aGroupId;
     }
 
-
     SendCommissionerSet();
+
 exit:
     return error;
 }
@@ -935,55 +895,19 @@ Error Commissioner::RemoveGroupMember(const Mac::ExtAddress &aEui64)
     Joiner *joiner;
 
     VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
+    VerifyOrExit(Get<MultiPan::Registry>().FindEntry(aEui64) != nullptr, error = kErrorNotFound);
     SuccessOrExit(error = Get<MultiPan::Registry>().RemoveMember(aEui64));
 
-    // A device that has a Joiner entry becomes a solo device, the same
-    // as an EUI-64 that was never grouped (force-detached if its PAN
-    // changes).
+    // A pending Joiner entry of the device has no group any more: it
+    // cannot join until it is added again.
     joiner = FindJoinerEntry(&aEui64);
 
     if (joiner != nullptr)
     {
-        IgnoreError(ResolveJoinerPanId(*joiner, aEui64));
+        joiner->mGroupId = kUnboundGroupId;
     }
-
 
     SendCommissionerSet();
-exit:
-    return error;
-}
-
-Error Commissioner::RekeyGroup(uint8_t aGroupId)
-{
-    Error      error = kErrorNone;
-    Mac::PanId panId = kNoAssignedPanId;
-
-    VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
-    IgnoreError(Get<KeyManager>().GetPanIdForGroup(aGroupId, panId));
-
-    // The group's PAN gets a new key on every node. Its members still
-    // hold the old key: they can't stay attached, and must be
-    // commissioned again (an over-the-air rekey, sent under the old
-    // key, would not evict an attacker holding it anyway).
-    SuccessOrExit(error = Get<MultiPan::Registry>().BumpGroupKeyGeneration(aGroupId));
-
-    for (Joiner &joiner : mJoiners)
-    {
-        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mGroupId == aGroupId))
-        {
-            ForceDetachIfAttached(joiner);
-        }
-    }
-
-    for (Child &child : Get<ChildTable>().Iterate(Child::kInStateAnyExceptInvalid))
-    {
-        if (child.GetPanId() == panId)
-        {
-            Get<Mle::Mle>().RemoveNeighbor(child);
-        }
-    }
-
-    LogNote("Group %u rekeyed: its members must be commissioned again", aGroupId);
 
 exit:
     return error;
@@ -996,104 +920,17 @@ Error Commissioner::DeleteGroup(uint8_t aGroupId)
     VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
     SuccessOrExit(error = Get<MultiPan::Registry>().RemoveGroup(aGroupId));
 
-    // Disband: every member with a Joiner entry falls back to its own
-    // solo group, the same as an EUI-64 that was never grouped, and is
-    // force-detached to pick it up.
+    // Pending Joiner entries of the group's members have no group any
+    // more: they cannot join until they are added again.
     for (Joiner &joiner : mJoiners)
     {
-        if ((joiner.mType == Joiner::kTypeUnused) || (joiner.mGroupId != aGroupId))
-        {
-            continue;
-        }
-
-        if (joiner.mType == Joiner::kTypeEui64)
-        {
-            IgnoreError(ResolveJoinerPanId(joiner, joiner.mSharedId.mEui64));
-        }
-        else
+        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mGroupId == aGroupId))
         {
             joiner.mGroupId = kUnboundGroupId;
-            ForceDetachIfAttached(joiner);
         }
     }
 
-
     SendCommissionerSet();
-exit:
-    return error;
-}
-
-void Commissioner::SetStandbyEnabled(bool aEnabled)
-{
-    mStandbyEnabled = aEnabled;
-    EvaluateStandby();
-}
-
-bool Commissioner::IsAnyCommissionerActive(void) const
-{
-    // An active commissioner's Commissioning Data has a Border Agent
-    // Locator; after it resigns or times out, the Leader keeps only a
-    // new Session ID.
-    uint16_t rloc16;
-
-    return Get<NetworkData::Leader>().FindBorderAgentRloc(rloc16) == kErrorNone;
-}
-
-void Commissioner::HandleNotifierEvents(Events aEvents)
-{
-    if (aEvents.ContainsAny(kEventThreadNetdataChanged | kEventThreadRoleChanged))
-    {
-        EvaluateStandby();
-    }
-}
-
-void Commissioner::EvaluateStandby(void)
-{
-    // Only an infrastructure router (router or Leader on PAN0, with a
-    // Multi-PAN list) is a standby commissioner.
-    bool watch = mStandbyEnabled && (mState == kStateDisabled) && Get<Mle::Mle>().IsRouterOrLeader() &&
-                 (Get<KeyManager>().GetPanIdCount() > 0) && !IsAnyCommissionerActive();
-
-    if (!watch)
-    {
-        mStandbyTimer.Stop();
-    }
-    else if (!mStandbyTimer.IsRunning())
-    {
-        uint32_t delay = Time::SecToMsec(kKeepAliveTimeout) + Random::NonCrypto::GenerateUpToExcluding<uint32_t>(
-                                                                   kStandbyMaxJitter + 1);
-
-        mStandbyTimer.Start(delay);
-        LogInfo("No active commissioner: standby petition in %lu ms unless one appears", ToUlong(delay));
-    }
-}
-
-void Commissioner::HandleStandbyTimer(void)
-{
-    VerifyOrExit(mStandbyEnabled && (mState == kStateDisabled) && Get<Mle::Mle>().IsRouterOrLeader());
-    VerifyOrExit(!IsAnyCommissionerActive());
-
-    LogNote("No commissioner for %lu s: standby commissioner petitions", ToUlong(kKeepAliveTimeout));
-
-    if (Start(nullptr, nullptr, nullptr) == kErrorNone)
-    {
-        mStartedByStandby = true;
-    }
-
-exit:
-    // A rejected petition leaves us disabled: keep watching.
-    EvaluateStandby();
-}
-
-Error Commissioner::SetSoloGroupBlock(uint8_t aFirst, uint8_t aLast)
-{
-    Error error = kErrorNone;
-
-    VerifyOrExit((aFirst != kUnboundGroupId) && (aFirst <= aLast) && (aLast <= MultiPan::Registry::kMaxGroupId),
-                 error = kErrorInvalidArgs);
-
-    mSoloGroupFirst = aFirst;
-    mSoloGroupLast  = aLast;
 
 exit:
     return error;
@@ -1481,7 +1318,7 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
         // The joiner keeps the PAN it learned from the Discovery Response and is entrusted with
         // the key of the PAN it is actually on. Only start a session if that PAN is the one
         // assigned to this joiner.
-        SuccessOrExit(error = CheckJoinerPanId(*joiner, receivedId, joinerRloc, aMsg.mMessage));
+        SuccessOrExit(error = CheckJoinerPanId(*joiner, aMsg.mMessage));
 #endif
 
         Get<Tmf::SecureAgent>().SetPsk(joiner->mPskd);
@@ -1585,6 +1422,19 @@ template <> void Commissioner::HandleTmf<kUriJoinerFinalize>(Coap::Msg &aMsg)
 
 #if OPENTHREAD_CONFIG_REFERENCE_DEVICE_ENABLE
     LogCertMessage("[THCI] direction=recv | type=JOIN_FIN.req |", aMsg.mMessage);
+#endif
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if ((state == StateTlv::kAccept) && (MarkJoinerOnboarding() != kErrorNone))
+    {
+        state = StateTlv::kReject;
+    }
+
+    if (state != StateTlv::kAccept)
+    {
+        // A rejected joiner is not entrusted with a PAN key (the Joiner Router needs the PAN ID TLV for it).
+        mActiveJoinerPanId = kNoAssignedPanId;
+    }
 #endif
 
     SendJoinFinalizeResponse(aMsg.mMessage, state);

@@ -117,9 +117,11 @@ Error Dataset::ValidateTlvs(void) const
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     {
-        // The end-device PANs must be valid PAN IDs, and must never
-        // include the network's own PAN (PAN0): that PAN and its key
-        // are for infrastructure routers only.
+        // There can be at most `OT_MAX_PAN_IDS` end-device PANs (every
+        // one needs a radio key slot next to the router's own PAN),
+        // they must be valid PAN IDs, and must never include the
+        // network's own PAN (PAN0): that PAN and its key are for
+        // infrastructure routers only.
 
         otPanIdList panIds;
         uint8_t     epoch;
@@ -178,10 +180,6 @@ Error Dataset::ReadMultiPanList(otPanIdList &aPanIds, uint8_t &aEpoch) const
             aPanIds.mPanIds[i] = (panId < Mac::kPanIdBroadcast) ? static_cast<uint16_t>(panId) : Mac::kPanIdBroadcast;
         }
     }
-    else if (Read<PanIdsTlv>(aPanIds) == kErrorNone)
-    {
-        error = kErrorNone;
-    }
 
     return error;
 }
@@ -217,9 +215,6 @@ bool Dataset::IsTlvValid(const Tlv &aTlv)
         minLength = sizeof(PanIdTlv::UintValueType);
         break;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    case Tlv::kPanIds:
-        minLength = sizeof(PanIdsTlv::ValueType);
-        break;
     case Tlv::kMultiPanConfig:
         minLength = sizeof(MultiPanConfigTlv::ValueType);
         break;
@@ -377,10 +372,6 @@ void Dataset::ConvertTo(Info &aDatasetInfo) const
             break;
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        case Tlv::kPanIds:
-            aDatasetInfo.Set<kPanIds>(cur->ReadValueAs<PanIdsTlv>());
-            break;
-
         case Tlv::kMultiPanConfig:
             cur->ReadValueAs<MultiPanConfigTlv>().CopyTo(aDatasetInfo.Update<kMultiPanConfig>());
             break;
@@ -584,11 +575,6 @@ Error Dataset::WriteTlvsFrom(const Dataset::Info &aDatasetInfo)
     }
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    if (aDatasetInfo.IsPresent<kPanIds>())
-    {
-        SuccessOrExit(error = Write<PanIdsTlv>(aDatasetInfo.Get<kPanIds>()));
-    }
-
     if (aDatasetInfo.IsPresent<kMultiPanConfig>())
     {
         MultiPanConfigValue value;

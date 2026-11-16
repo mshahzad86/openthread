@@ -619,85 +619,6 @@ void Mle::ScheduleUnicastAdvertisementTo(const Router &aRouter)
     mDelayedSender.ScheduleAdvertisement(destination, GenerateRandomDelay(kMaxUnicastAdvertisementDelay));
 }
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-void Mle::HandleEndDevicePanAdvertisement(Mac::PanId aPanId)
-{
-    uint8_t groupId = Get<KeyManager>().GetGroupIdForPan(aPanId);
-
-    VerifyOrExit(IsRouterOrLeader() && (groupId != kUnboundGroupId) && (groupId <= 64));
-
-    mIslandGroupMask |= (static_cast<uint64_t>(1) << (groupId - 1));
-
-    if (!mIslandTimer.IsRunning())
-    {
-        mIslandTimer.Start(Random::NonCrypto::GenerateUpToExcluding<uint32_t>(kIslandAdvertMaxDelay));
-    }
-
-exit:
-    return;
-}
-
-void Mle::HandleIslandTimer(void)
-{
-    // Answer each end-device PAN where a partition of end devices was
-    // heard with one Advertisement of ours (on that PAN, secured with
-    // its key). A stock router of that partition finds our partition
-    // better (see `SetLeaderWeightingForEndDevicePan()`) and attaches
-    // to us through a Parent Request on its PAN; its own children
-    // follow when they lose it. Rate-limited per round.
-
-    uint64_t mask = mIslandGroupMask;
-
-    mIslandGroupMask = 0;
-
-    VerifyOrExit((mask != 0) && IsRouterOrLeader());
-
-    for (uint8_t groupId = 1; groupId <= 64; groupId++)
-    {
-        Mac::PanId panId;
-
-        if (((mask >> (groupId - 1)) & 1) == 0)
-        {
-            continue;
-        }
-
-        if (Get<KeyManager>().GetPanIdForGroup(groupId, panId) == kErrorNone)
-        {
-            LogNote("End-device partition heard on PAN 0x%04x: advertising our partition there", panId);
-            SendAdvertisement(Ip6::Address::GetLinkLocalAllNodesMulticast(), panId);
-        }
-    }
-
-    mIslandTimer.Start(kIslandAdvertCooldown);
-
-exit:
-    return;
-}
-
-void Mle::SendAdvertisement(const Ip6::Address &aDestination, Mac::PanId aPanId)
-{
-    // Our Advertisement, on an end-device PAN (C11). The receiving
-    // devices are never our routers: C10 drops their Link Requests.
-
-    Error      error   = kErrorNone;
-    TxMessage *message = nullptr;
-
-    VerifyOrExit(IsRouterOrLeader() && !IsAttaching());
-
-    VerifyOrExit((message = NewMleMessage(kCommandAdvertisement)) != nullptr, error = kErrorNoBufs);
-    message->SetPanId(aPanId);
-    SuccessOrExit(error = message->AppendSourceAddressAndLeaderDataTlvs());
-    SuccessOrExit(error = message->AppendRouteTlv());
-    SuccessOrExit(error = message->SendTo(aDestination));
-
-    Log(kMessageSend, kTypeAdvertisement, aDestination);
-
-exit:
-    FreeMessageOnError(message, error);
-    LogSendError(kTypeAdvertisement, error);
-}
-#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-
 void Mle::SendAdvertisement(const Ip6::Address &aDestination)
 {
     Error      error   = kErrorNone;
@@ -1639,6 +1560,27 @@ void Mle::HandleParentRequest(RxInfo &aRxInfo)
 
     child = mChildTable.FindChild(info.mChildExtAddress, Child::kInStateAnyExceptInvalid);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if (Get<KeyManager>().IsEndDevicePan(aRxInfo.mMessage.GetPanId()))
+    {
+        // An existing child entry of a different PAN (not unknown, i.e.
+        // zero) is never retargeted to this PAN (C3), and a device is
+        // only a child on an end-device PAN if the registry says it
+        // belongs to the PAN's group, or its onboarding slot is open.
+
+        VerifyOrExit((child == nullptr) || (child->GetPanId() == 0) ||
+                         (child->GetPanId() == aRxInfo.mMessage.GetPanId()),
+                     error = kErrorDrop);
+
+        if (!Get<MultiPan::Registry>().IsChildAdmissible(aRxInfo.mMessage.GetPanId(), info.mChildExtAddress))
+        {
+            LogNote("Multi-PAN: Parent Request from %s on PAN 0x%04x not admitted",
+                    info.mChildExtAddress.ToString().AsCString(), aRxInfo.mMessage.GetPanId());
+            ExitNow(error = kErrorDrop);
+        }
+    }
+#endif
+
     if (child == nullptr)
     {
         VerifyOrExit((child = mChildTable.GetNewChild()) != nullptr, error = kErrorNoBufs);
@@ -1663,7 +1605,9 @@ void Mle::HandleParentRequest(RxInfo &aRxInfo)
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     // Multi-PAN: the child is on the PAN its Parent Request was sent
-    // to. A re-attaching child may be on a different PAN than before.
+    // to. On an end-device PAN, this can only set the PAN of a new
+    // entry (or one with an unknown PAN), see above. A device that
+    // re-attaches on PAN0 may be on a different PAN than before.
     child->SetPanId(aRxInfo.mMessage.GetPanId());
 #endif
 
@@ -2133,6 +2077,18 @@ void Mle::HandleChildIdRequest(RxInfo &aRxInfo)
 
     child = mChildTable.FindChild(extAddr, Child::kInStateAnyExceptInvalid);
     VerifyOrExit(child != nullptr, error = kErrorAlready);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if (Get<KeyManager>().IsEndDevicePan(aRxInfo.mMessage.GetPanId()))
+    {
+        // The child must be on the PAN of this message, and still be
+        // admissible there (the registry may have changed since its
+        // Parent Request).
+        VerifyOrExit(child->GetPanId() == aRxInfo.mMessage.GetPanId(), error = kErrorDrop);
+        VerifyOrExit(Get<MultiPan::Registry>().IsChildAdmissible(aRxInfo.mMessage.GetPanId(), extAddr),
+                     error = kErrorDrop);
+    }
+#endif
 
     SuccessOrExit(error = aRxInfo.mMessage.ReadVersionTlv(version));
 
@@ -2870,11 +2826,11 @@ Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const Discove
     // picks (the source PAN of the frame), and picks only a response
     // whose Steering Data has its Joiner ID. So send one response per
     // PAN with pending joiners, each with the Steering Data of the
-    // joiners assigned to that PAN, then one on a round-robin PAN for
-    // joiners without an EUI-64. Never on the router's own PAN.
+    // joiners assigned to that PAN. Without per-PAN Steering Data in the
+    // Network Data (no pending joiner), no response is sent to joiners.
+    // Never on the router's own PAN.
 
-    Error          error  = kErrorNone;
-    bool           others = true;
+    Error          error = kErrorNone;
     const uint8_t *value;
     uint16_t       length;
     Mac::PanId     panId;
@@ -2887,9 +2843,8 @@ Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const Discove
 
     if ((Get<NetworkData::Leader>().FindMultiPanSteeringData(value, length) == kErrorNone) && (length >= 1))
     {
+        // The first byte holds the flags, then the per-PAN entries follow.
         uint16_t offset = 1;
-
-        others = (value[0] & MeshCoP::MultiPanSteeringTlv::kFlagOtherJoiners) != 0;
 
         while (offset + MeshCoP::MultiPanSteeringTlv::kEntryHeaderSize <= length)
         {
@@ -2911,13 +2866,6 @@ Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const Discove
 
             IgnoreError(SendDiscoveryResponse(aDestination, aInfo, panId, &steeringData));
         }
-    }
-
-    if (others)
-    {
-        panId = Get<MeshCoP::JoinerRouter>().AllocateRoundRobinPanId();
-        VerifyOrExit(panId != Mac::kPanIdBroadcast, error = kErrorNoBufs);
-        error = SendDiscoveryResponse(aDestination, aInfo, panId, nullptr);
     }
 
 exit:
@@ -3084,13 +3032,16 @@ Error Mle::SendChildIdResponse(Child &aChild)
     destination.InitAsLinkLocalAddress(aChild.GetExtAddress());
     SuccessOrExit(error = message->SendTo(destination));
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
-    // Bookkeeping only: lets a later group/PAN change find and evict
-    // this child by the Extended Address it actually attached with.
-    Get<MeshCoP::Commissioner>().RecordFinalizedJoinerChildAddress(aChild.GetExtAddress(), aChild.GetPanId());
-#endif
-
     SetChildStateToValid(aChild);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if (IsOnEndDevicePan(&aChild))
+    {
+        // The registry learns the Extended Address the onboarding device
+        // attached with (the Leader binds it to the device's entry).
+        Get<MultiPan::Registry>().HandleChildAttached(aChild.GetPanId(), aChild.GetExtAddress());
+    }
+#endif
 
     Log(kMessageSend, kTypeChildIdResponse, destination, aChild.GetRloc16());
 
@@ -3121,30 +3072,45 @@ Error Mle::AppendMultiPanDatasetTlv(TxMessage &aMessage, const Child *aChild, Me
     // Appends the Active or Pending Dataset for `aChild` (Multi-PAN).
     //
     // A peer on PAN0 (an infrastructure router, or no child at all)
-    // gets the normal dataset. A child on an end-device PAN gets its
+    // gets the normal dataset. A child whose PAN is not known (zero)
+    // gets no dataset at all. A child on an end-device PAN gets its
     // per-PAN copy: the PAN ID and Network Key are those of its PAN,
-    // and the Multi-PAN TLVs are removed, so it never learns PAN0, the
-    // PAN0 Network Key or that it is on a Multi-PAN network. The
-    // timestamps are removed from the dataset as usual: the child is
-    // told the real ones in their own MLE TLVs, so they stay
-    // consistent with what it is given here.
+    // the Multi-PAN TLVs are removed, and the PSKc and the Security
+    // Policy are replaced by the sanitized end-device versions (see
+    // `KeyManager::ApplyEndDeviceCredentials()`), so it never learns
+    // PAN0, the PAN0 Network Key, the real PSKc or that it is on a
+    // Multi-PAN network. The timestamps are removed from the dataset
+    // as usual: the child is told the real ones in their own MLE TLVs,
+    // so they stay consistent with what it is given here.
 
-    Error            error  = kErrorNone;
-    Mac::PanId       ownPan = Get<Mac::Mac>().GetPanId();
-    Mac::PanId       childPan;
+    Error            error    = kErrorNone;
+    Mac::PanId       ownPan   = Get<Mac::Mac>().GetPanId();
+    Mac::PanId       childPan = 0;
     Tlv::Type        tlvType;
     MeshCoP::Dataset dataset;
     NetworkKey       networkKey;
 
-    if ((aChild == nullptr) || (aChild->GetPanIdOr(ownPan) == ownPan))
+    if (aChild != nullptr)
+    {
+        childPan = aChild->GetPanId();
+
+        if (childPan == 0)
+        {
+            // A child restored with an unknown PAN has not been heard
+            // yet: fail closed, it gets no dataset.
+            LogWarn("No %s Dataset for child 0x%04x with unknown PAN",
+                    (aDatasetType == MeshCoP::Dataset::kActive) ? "Active" : "Pending", aChild->GetRloc16());
+            ExitNow();
+        }
+    }
+
+    if ((aChild == nullptr) || (childPan == ownPan))
     {
         // A child on PAN0 already holds the network key (it secured its
         // MLE messages with it): an infrastructure router.
         ExitNow(error = (aDatasetType == MeshCoP::Dataset::kActive) ? aMessage.AppendActiveDatasetTlv()
                                                                      : aMessage.AppendPendingDatasetTlv());
     }
-
-    childPan = aChild->GetPanId();
 
     if (aDatasetType == MeshCoP::Dataset::kActive)
     {
@@ -3174,6 +3140,7 @@ Error Mle::AppendMultiPanDatasetTlv(TxMessage &aMessage, const Child *aChild, Me
     SuccessOrExit(error = dataset.Write<MeshCoP::PanIdTlv>(childPan));
     SuccessOrExit(error = dataset.Write<MeshCoP::NetworkKeyTlv>(networkKey));
     KeyManager::RemoveMultiPanTlvs(dataset);
+    SuccessOrExit(error = Get<KeyManager>().ApplyEndDeviceCredentials(dataset, childPan));
     dataset.RemoveTimestamp(aDatasetType);
 
     LogMultiPan("%s Dataset for child on PAN 0x%04x (per-PAN copy, PAN 0x%04x)",

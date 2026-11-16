@@ -132,7 +132,9 @@ exit:
  *   * `groupid`: Group ID (1 ... number of end-device PANs).
  * @par
  * Maps a device's EUI-64 to a group in the group registry. Group `g` uses the PAN
- * `(g - 1 + epoch) mod count` of the dataset's end-device PANs, on every node.
+ * `(g - 1 + epoch) mod count` of the dataset's end-device PANs, on every node. Only the registry
+ * changes: a device that is already onboarded keeps its PAN until it is onboarded again with
+ * `commissioner joiner add`.
  * @sa otCommissionerAddGroupMember
  *
  * @cli commissioner group remove
@@ -142,20 +144,10 @@ exit:
  * @endcode
  * @cparam commissioner group remove @ca{eui64}
  * @par
- * Un-maps a device from its group. It becomes a solo device (its own group, from this
- * commissioner's solo block); the rest of the group is unaffected.
+ * Deletes the device's mapping. Every router evicts the device if it is attached to an end-device
+ * PAN and refuses it when it tries to attach again. Its pending joiner entry, if any, can no
+ * longer be used: add it again with `commissioner joiner add` to onboard the device again.
  * @sa otCommissionerRemoveGroupMember
- *
- * @cli commissioner group rekey
- * @code
- * commissioner group rekey 5
- * Done
- * @endcode
- * @cparam commissioner group rekey @ca{groupid}
- * @par
- * Gives the group's PAN a new key on every node and force-detaches its attached members.
- * They hold the old key, so they must be commissioned again.
- * @sa otCommissionerRekeyGroup
  *
  * @cli commissioner group delete
  * @code
@@ -164,8 +156,9 @@ exit:
  * @endcode
  * @cparam commissioner group delete @ca{groupid}
  * @par
- * Disbands the group. Every member falls back to its own solo PAN and is
- * force-detached to pick it up.
+ * Deletes the group's mappings: every member is evicted from the routers it is attached to and
+ * refused when it tries to attach again. Pending joiner entries of its members must be added
+ * again to onboard them again.
  * @sa otCommissionerDeleteGroup
  */
 template <> otError Commissioner::Process<Cmd("group")>(Arg aArgs[])
@@ -185,11 +178,6 @@ template <> otError Commissioner::Process<Cmd("group")>(Arg aArgs[])
         SuccessOrExit(error = aArgs[1].ParseAsHexString(addr.m8));
         error = otCommissionerRemoveGroupMember(GetInstancePtr(), &addr);
     }
-    else if (aArgs[0] == "rekey")
-    {
-        SuccessOrExit(error = aArgs[1].ParseAsUint8(groupId));
-        error = otCommissionerRekeyGroup(GetInstancePtr(), groupId);
-    }
     else if (aArgs[0] == "delete")
     {
         SuccessOrExit(error = aArgs[1].ParseAsUint8(groupId));
@@ -202,67 +190,6 @@ template <> otError Commissioner::Process<Cmd("group")>(Arg aArgs[])
 
 exit:
     return error;
-}
-/**
- * @cli commissioner soloblock
- * @code
- * commissioner soloblock
- * 1 31
- * Done
- * @endcode
- * @code
- * commissioner soloblock 32 63
- * Done
- * @endcode
- * @cparam commissioner soloblock [@ca{first} @ca{last}]
- * @par
- * Gets or sets the block of Group IDs this commissioner gives to solo devices (devices
- * not in a group). Commissioners that may be active at the same time must use disjoint
- * blocks.
- * @sa otCommissionerSetSoloGroupBlock
- */
-template <> otError Commissioner::Process<Cmd("soloblock")>(Arg aArgs[])
-{
-    otError error = OT_ERROR_NONE;
-    uint8_t first;
-    uint8_t last;
-
-    if (aArgs[0].IsEmpty())
-    {
-        otCommissionerGetSoloGroupBlock(GetInstancePtr(), &first, &last);
-        OutputLine("%u %u", first, last);
-        ExitNow();
-    }
-
-    SuccessOrExit(error = aArgs[0].ParseAsUint8(first));
-    SuccessOrExit(error = aArgs[1].ParseAsUint8(last));
-    error = otCommissionerSetSoloGroupBlock(GetInstancePtr(), first, last);
-
-exit:
-    return error;
-}
-
-/**
- * @cli commissioner standby
- * @code
- * commissioner standby
- * Enabled
- * Done
- * @endcode
- * @code
- * commissioner standby disable
- * Done
- * @endcode
- * @cparam commissioner standby [@ca{enable}|@ca{disable}]
- * @par
- * Gets or sets standby petitioning: with it enabled (the default), this infrastructure
- * router petitions to become commissioner when no commissioner has been active for 50 s
- * (plus a random 0-10 s delay). `commissioner stop` disables it on this node.
- * @sa otCommissionerSetStandbyEnabled
- */
-template <> otError Commissioner::Process<Cmd("standby")>(Arg aArgs[])
-{
-    return ProcessEnableDisable(aArgs, otCommissionerIsStandbyEnabled, otCommissionerSetStandbyEnabled);
 }
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
@@ -368,6 +295,8 @@ template <> otError Commissioner::Process<Cmd("joiner")>(Arg aArgs[])
      *   * `timeout`: The %Joiner timeout in seconds.
      * @par
      * Adds a joiner entry.
+     * @note When Multi-PAN is enabled and the dataset has a PAN list, only EUI-64 joiners are
+     * accepted: `*` and discerner entries fail with `NotCapable`.
      * @note Use this command only after successfully starting the %Commissioner role
      * with the `commissioner start` command.
      * @csa{commissioner start}
@@ -811,11 +740,8 @@ otError Commissioner::Process(Arg aArgs[])
 #endif
         CmdEntry("id"),        CmdEntry("joiner"), CmdEntry("mgmtget"),
         CmdEntry("mgmtset"),   CmdEntry("panid"),  CmdEntry("provisioningurl"),
-        CmdEntry("sessionid"),
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        CmdEntry("soloblock"), CmdEntry("standby"),
-#endif
-        CmdEntry("start"),     CmdEntry("state"),  CmdEntry("stop"),
+        CmdEntry("sessionid"), CmdEntry("start"),  CmdEntry("state"),
+        CmdEntry("stop"),
     };
 
 #undef CmdEntry

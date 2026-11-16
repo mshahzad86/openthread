@@ -535,15 +535,17 @@ void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
     aRxInfo.mMacAddrs.mSource.SetShort(meshHeader.GetSource());
     aRxInfo.mMacAddrs.mDestination.SetShort(meshHeader.GetDestination());
 
-    UpdateEidRlocCacheAndStaleChild(aRxInfo);
-
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    if (FilterMultiPanMeshFrame(aRxInfo) != kErrorNone)
+    // Filter a frame from an end-device PAN before anything is learned
+    // from it (e.g., the EID-to-RLOC cache below).
+    if (FilterMultiPanMeshFrame(aRxInfo, neighborMacSource) != kErrorNone)
     {
         LogMultiPan("Dropped a Mesh Header frame from an end device on PAN 0x%04x", aRxInfo.mLinkInfo.mPanId);
         ExitNow(error = kErrorDrop);
     }
 #endif
+
+    UpdateEidRlocCacheAndStaleChild(aRxInfo);
 
     if (Get<Mle::Mle>().HasRloc16(aRxInfo.GetDstAddr().GetShort()) ||
         Get<ChildTable>().HasMinimalChild(aRxInfo.GetDstAddr().GetShort()))
@@ -632,6 +634,12 @@ void MeshForwarder::UpdateEidRlocCacheAndStaleChild(RxInfo &aRxInfo)
 
     VerifyOrExit(aRxInfo.IsLinkSecurityEnabled());
     VerifyOrExit(!aRxInfo.GetDstAddr().IsBroadcast() && aRxInfo.GetSrcAddr().IsShort());
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Nothing is learned from a device of an end-device PAN: it could
+    // use the address of another device.
+    VerifyOrExit(!Get<KeyManager>().IsEndDevicePan(aRxInfo.mLinkInfo.mPanId));
+#endif
 
     SuccessOrExit(aRxInfo.ParseIp6Headers());
 

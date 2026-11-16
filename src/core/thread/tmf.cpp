@@ -95,7 +95,9 @@ bool Agent::HandleResource(const char *aUriPath, Msg &aMsg)
         Case(kUriAddressQuery, AddressResolver);
         Case(kUriAddressNotify, AddressResolver);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        Case(kUriMultiPanRegistryAttach, MultiPan::Registry);
         Case(kUriMultiPanRegistryGet, MultiPan::Registry);
+        Case(kUriMultiPanRegistryNotify, MultiPan::Registry);
         Case(kUriMultiPanRegistrySet, MultiPan::Registry);
 #endif
         Case(kUriAddressSolicit, Mle::Mle);

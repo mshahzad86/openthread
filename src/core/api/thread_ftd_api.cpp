@@ -436,7 +436,13 @@ otError otThreadGetNextMultiPanRegistryEntry(otInstance              *aInstance,
         aEntry->mPanId         = (instance.Get<KeyManager>().GetPanIdForGroup(entry->GetGroupId(), panId) == kErrorNone)
                                      ? panId
                                      : Mac::kPanIdBroadcast;
-        error                  = kErrorNone;
+
+        aEntry->mOnboardedGroupId     = entry->GetOnboardedGroupId();
+        aEntry->mExtAddress           = entry->GetExtAddress();
+        aEntry->mIsBound              = entry->IsBound();
+        aEntry->mIsOnboardingSlotOpen = entry->IsOnboardingSlotOpen();
+
+        error = kErrorNone;
         break;
     }
 

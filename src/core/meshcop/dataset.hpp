@@ -88,7 +88,6 @@ public:
         kMeshLocalPrefix,  ///< Mesh Local Prefix
         kDelay,            ///< Delay
         kPanId,            ///< PAN Identifier
-        kPanIds,           ///< List of PAN Identifiers
         kMultiPanConfig,   ///< Multi-PAN Configuration
         kChannel,          ///< Channel
         kPskc,             ///< PSKc
@@ -232,8 +231,8 @@ public:
     /**
      * Reads the Multi-PAN end-device PAN list and group mapping epoch from the Dataset.
      *
-     * The list is the PAN range of the Multi-PAN Configuration TLV if its PAN count is non-zero, else the PAN ID
-     * list. The epoch is the one of the Multi-PAN Configuration TLV (zero if absent).
+     * The list is the PAN range of the Multi-PAN Configuration TLV (empty if its PAN count is zero). The epoch is the
+     * one of the Multi-PAN Configuration TLV (zero if absent).
      *
      * @param[out] aPanIds  The PAN list.
      * @param[out] aEpoch   The group mapping epoch.
@@ -749,7 +748,6 @@ DefineIsPresentAndMarkAsPresent(ExtendedPanId)
 DefineIsPresentAndMarkAsPresent(MeshLocalPrefix)
 DefineIsPresentAndMarkAsPresent(Delay)
 DefineIsPresentAndMarkAsPresent(PanId)
-DefineIsPresentAndMarkAsPresent(PanIds)
 DefineIsPresentAndMarkAsPresent(MultiPanConfig)
 DefineIsPresentAndMarkAsPresent(Channel)
 DefineIsPresentAndMarkAsPresent(Pskc)
@@ -769,7 +767,6 @@ template <> struct Dataset::TypeFor<Dataset::kExtendedPanId>    { using Type = E
 template <> struct Dataset::TypeFor<Dataset::kMeshLocalPrefix>  { using Type = Ip6::NetworkPrefix; };
 template <> struct Dataset::TypeFor<Dataset::kDelay>            { using Type = uint32_t; };
 template <> struct Dataset::TypeFor<Dataset::kPanId>            { using Type = Mac::PanId; };
-template <> struct Dataset::TypeFor<Dataset::kPanIds>           { using Type = otPanIdList; };
 template <> struct Dataset::TypeFor<Dataset::kMultiPanConfig>   { using Type = otMultiPanConfig; };
 template <> struct Dataset::TypeFor<Dataset::kChannel>          { using Type = uint16_t; };
 template <> struct Dataset::TypeFor<Dataset::kPskc>             { using Type = Pskc; };
@@ -804,8 +801,6 @@ template <> inline const Ip6::NetworkPrefix &Dataset::Info::Get<Dataset::kMeshLo
 template <> inline const uint32_t &Dataset::Info::Get<Dataset::kDelay>(void) const { return mDelay; }
 
 template <> inline const Mac::PanId &Dataset::Info::Get<Dataset::kPanId>(void) const { return mPanId; }
-
-template <> inline const otPanIdList &Dataset::Info::Get<Dataset::kPanIds>(void) const { return mPanIds; }
 
 template <> inline const otMultiPanConfig &Dataset::Info::Get<Dataset::kMultiPanConfig>(void) const
 {

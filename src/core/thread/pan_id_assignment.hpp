@@ -71,18 +71,6 @@ struct PanIdAssignment
     uint8_t  mNetworkKey[kNetworkKeySize]; ///< The Network Key of the PAN.
 };
 
-/**
- * Tells the PAN allocator that a PAN is reserved (e.g. held by a pending Commissioner Joiner entry) and must be
- * skipped even though no child is attached on it yet.
- *
- * @param[in] aContext  The context given to the allocator.
- * @param[in] aPanId    The candidate PAN ID.
- *
- * @retval TRUE   @p aPanId is reserved.
- * @retval FALSE  @p aPanId is not reserved.
- */
-typedef bool (*PanIdReservedFn)(const void *aContext, uint16_t aPanId);
-
 } // namespace ot
 
 #endif // OT_CORE_THREAD_PAN_ID_ASSIGNMENT_HPP_

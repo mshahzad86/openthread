@@ -206,16 +206,6 @@ start:
             buildInfo.mPanIds.SetDestination(aMessage.GetPanId());
             break;
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-        case Mle::kCommandAdvertisement:
-            // An Advertisement sent on an end-device PAN (C11).
-            if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()))
-            {
-                buildInfo.mPanIds.SetBothSourceDestination(aMessage.GetPanId());
-            }
-            break;
-#endif
-
         case Mle::kCommandDiscoveryResponse:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
             // Multi-PAN: the source PAN tells the joiner which PAN it is
@@ -435,8 +425,9 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
     {
         // No PAN context, and an MLE message (e.g. a Link Accept to a
         // router, a Parent Response to an infrastructure router): only
-        // PAN0 peers are left, since every frame received on an
-        // end-device PAN records its sender's PAN above.
+        // PAN0 peers are left, since a device on an end-device PAN has
+        // a child entry (found above) as soon as it sends a Parent
+        // Request.
         LogMultiPan("framer: MLE peer without PAN context -> PAN 0x%04x", panId);
     }
     else if (keyManager.GetPanIdCount() > 0)

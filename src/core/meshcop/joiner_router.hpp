@@ -81,19 +81,6 @@ public:
      */
     void SetJoinerUdpPort(uint16_t aJoinerUdpPort);
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    /**
-     * Picks a round-robin end-device PAN for a Discovery Response to a joiner with no EUI-64 (wildcard or discerner
-     * joiner), which has no group and so no PAN of its own.
-     *
-     * A PAN used by a child here or by a registered group is skipped. Joiners with an EUI-64 are told their own PAN
-     * through the per-PAN Steering Data instead.
-     *
-     * @returns The PAN ID, or `Mac::kPanIdBroadcast` if no PAN is free (fail closed: never the router's own PAN).
-     */
-    uint16_t AllocateRoundRobinPanId(void);
-#endif
-
 private:
     static constexpr uint16_t kDefaultJoinerUdpPort = OPENTHREAD_CONFIG_JOINER_UDP_PORT;
     static constexpr uint32_t kJoinerEntrustTxDelay = 50; // in msec

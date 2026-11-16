@@ -556,9 +556,15 @@ public:
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     /**
-     * Maximum number of PANs with keys, including the router's own PAN.
+     * Maximum number of PANs with keys, including the router's own PAN. At most `kMaxPans - 1` end-device PANs can be
+     * listed, so every listed PAN has a radio key slot next to the router's own PAN.
      */
     static constexpr uint8_t kMaxPans = OPENTHREAD_CONFIG_MULTI_PAN_MAX_PANS;
+
+    /**
+     * Maximum number of end-device PANs in the PAN list (`kMaxPans - 1`, and at most `OT_MAX_PAN_IDS`).
+     */
+    static constexpr uint8_t kMaxListedPans = (kMaxPans - 1 < OT_MAX_PAN_IDS) ? (kMaxPans - 1) : OT_MAX_PAN_IDS;
 
     /**
      * Sets the Multi-PAN end-device PAN list and group mapping epoch (from the Operational Dataset).
@@ -566,7 +572,10 @@ public:
      * The Network Key of every listed PAN is derived from the network key (see `DerivePanKey()`). Group `g`
      * (1 ... `GetMaxGroupId()`) uses PAN `(g - 1 + epoch) mod count` of the list, so every node that has the same
      * dataset maps a group to the same PAN. On an FTD, a child whose group moves to another PAN (new list or epoch)
-     * is moved with it.
+     * is moved with it, and a child whose group has no PAN in the new list is evicted.
+     *
+     * The list is truncated to `kMaxListedPans` entries. When the list or the epoch changes, the peer PAN table of
+     * `Mac` (PANs seen on frames from joiners) is cleared.
      *
      * @param[in] aPanIds  The PAN list.
      * @param[in] aEpoch   The group mapping epoch.
@@ -720,11 +729,11 @@ public:
     void UpdatePanKeyMaterial(void);
 
     /**
-     * Builds the PAN ID assignment pool from the PAN ID / PAN Key lists and the router's own PAN ID / Network Key.
+     * Builds the PAN ID assignment pool from the PAN list and the router's own PAN ID / Network Key.
      *
-     * The pool holds the listed PANs (in list order). The router's own PAN (PAN0) is never part of it: PAN0 and its
-     * Network Key are for infrastructure routers only. It MUST be built after all dataset TLVs are applied, since it
-     * depends on the PAN ID and both lists.
+     * The pool holds the listed PANs (in list order) with their derived keys. The router's own PAN (PAN0) is never
+     * part of it: PAN0 and its Network Key are for infrastructure routers only. It MUST be built after all dataset
+     * TLVs are applied, since it depends on the PAN ID and the list.
      */
     void BuildPanIdPool(void);
 
@@ -762,25 +771,29 @@ public:
     /**
      * Removes every Multi-PAN TLV from a Dataset (used for the per-PAN copies given to end devices).
      *
+     * This removes the Multi-PAN Configuration TLV, and also a stale Multi-PAN PAN ID List TLV (type 242, no longer
+     * used) if a stored Dataset still has one.
+     *
      * @param[in,out] aDataset  The Dataset.
      */
     static void RemoveMultiPanTlvs(MeshCoP::Dataset &aDataset);
 
-#if OPENTHREAD_FTD
     /**
-     * Allocates the next free PAN pool entry, round-robin (only used for joiners with no EUI-64, which have no group).
+     * Replaces the credentials an end device must not hold in a Dataset copy (or Entrust) given to it.
      *
-     * A candidate is skipped if a child is attached on it, if its group is in use in the group registry, or if
-     * @p aIsReserved reports it as reserved. A single cursor is shared by all callers, so PANs are not handed out
-     * twice in a row.
+     * If the PSKc TLV is present, it is overwritten with a per-PAN decoy: `HKDF-SHA256(salt = "MultiPAN",
+     * IKM = network key, info = "PSKc" || PAN ID (big-endian))`, truncated to the PSKc size. If the Security Policy
+     * TLV is present, its Obtain-Network-Key bit is cleared. Use this for every Dataset copy or Entrust given to an
+     * end device, so it neither learns the real PSKc nor can use it to obtain the network key.
      *
-     * @param[in] aIsReserved  A function telling whether a PAN is reserved (can be `nullptr`).
-     * @param[in] aContext     The context passed to @p aIsReserved.
+     * @param[in,out] aDataset  The Dataset (the per-PAN copy for an end device).
+     * @param[in]     aPanId    The end device's PAN ID.
      *
-     * @returns The allocated pool entry, or `nullptr` if the pool is exhausted.
+     * @retval kErrorNone    Successfully updated the Dataset.
+     * @retval kErrorParse   The Security Policy TLV in @p aDataset is not well-formed.
+     * @retval kErrorNoBufs  Could not rewrite a TLV due to insufficient buffer space in @p aDataset.
      */
-    const PanIdAssignment *AllocateNextPanId(PanIdReservedFn aIsReserved = nullptr, const void *aContext = nullptr);
-#endif
+    Error ApplyEndDeviceCredentials(MeshCoP::Dataset &aDataset, Mac::PanId aPanId) const;
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
@@ -881,7 +894,6 @@ private:
     // Pool of PANs handed out to end devices: the listed PANs only (never the router's own PAN).
     PanIdAssignment mPanIdPool[kMaxPans];
     uint8_t         mPanIdPoolSize;
-    uint8_t         mNextPoolIndex;
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE

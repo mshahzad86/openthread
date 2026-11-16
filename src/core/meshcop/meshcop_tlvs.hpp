@@ -75,7 +75,6 @@ public:
     {
         kChannel                 = OT_MESHCOP_TLV_CHANNEL,                  ///< Channel TLV
         kPanId                   = OT_MESHCOP_TLV_PANID,                    ///< PAN ID TLV
-        kPanIds                  = OT_MESHCOP_TLV_PANIDS,                   ///< PAN IDs List TLV
         kMultiPanConfig          = OT_MESHCOP_TLV_MULTIPAN_CONFIG,          ///< Multi-PAN Configuration TLV
         kMultiPanJoinerPanId     = OT_MESHCOP_TLV_MULTIPAN_JOINER_PANID,    ///< Multi-PAN Joiner PAN ID TLV
         kMultiPanSteering        = OT_MESHCOP_TLV_MULTIPAN_STEERING,        ///< Multi-PAN per-PAN Steering Data TLV
@@ -1168,11 +1167,6 @@ public:
     static constexpr uint8_t kForwardJoinerRelayRx = 1 << 7; ///< Forward RelayRx (from Joiners) to Enroller.
     static constexpr uint8_t kForwardUdpProxyRx    = 1 << 6; ///< Forward UDP ProxyRx to Enroller.
 };
-
-/**
- * Defines PAN IDs List TLV constants and types.
- */
-typedef SimpleTlvInfo<Tlv::kPanIds, otPanIdList> PanIdsTlv;
 
 /**
  * Represents the value of a Multi-PAN Configuration TLV: PAN base (2 bytes, big-endian), PAN count (1 byte) and

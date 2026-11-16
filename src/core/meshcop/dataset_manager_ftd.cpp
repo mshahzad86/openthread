@@ -135,6 +135,29 @@ Error DatasetManager::ProcessSetOrReplaceRequest(MgmtCommand          aCommand,
 
     SuccessOrExit(error = aInfo.mDataset.WriteTlvsFrom(dataset));
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // A request that rebuilds the Dataset (e.g., MGMT_ACTIVE_REPLACE
+    // from a stock Commissioner) knows nothing of the Multi-PAN
+    // Configuration TLV. Keep the one of the stored Active Dataset so
+    // such a request cannot erase the Multi-PAN configuration. A
+    // request that includes the TLV does change it.
+
+    if (!aInfo.mDataset.ContainsTlv(Tlv::kMultiPanConfig))
+    {
+        Dataset storedDataset;
+
+        if (Get<ActiveDatasetManager>().Read(storedDataset) == kErrorNone)
+        {
+            const Tlv *multiPanTlv = storedDataset.FindTlv(Tlv::kMultiPanConfig);
+
+            if (multiPanTlv != nullptr)
+            {
+                SuccessOrExit(error = aInfo.mDataset.WriteTlv(*multiPanTlv));
+            }
+        }
+    }
+#endif
+
     // Check and update the Delay Timer TLV value if present.
 
     if (aInfo.mDataset.Read<DelayTimerTlv>(delayTimer) == kErrorNone)

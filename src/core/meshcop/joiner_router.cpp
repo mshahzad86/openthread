@@ -134,18 +134,12 @@ void JoinerRouter::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &a
     SuccessOrExit(error = Tlv::Append<JoinerRouterLocatorTlv>(*message, Get<Mle::Mle>().GetRloc16()));
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Tell the Commissioner (which may be another node) the end-device PAN
+    // the joiner's frame arrived on, for its session check. It is the PAN
+    // of the received frame itself, not something the joiner can claim.
+    if (Get<KeyManager>().IsEndDevicePan(aMessage.GetPanId()))
     {
-        // Tell the Commissioner (which may be another node) the PAN the
-        // joiner's frames arrive on, for its session check.
-        Mac::ExtAddress joinerAddress;
-        Mac::PanId      panId;
-
-        joinerAddress.SetFromIid(aMessageInfo.GetPeerAddr().GetIid());
-
-        if (Get<Mac::Mac>().FindPeerPanId(joinerAddress, panId))
-        {
-            SuccessOrExit(error = Tlv::Append<MultiPanJoinerPanIdTlv>(*message, panId));
-        }
+        SuccessOrExit(error = Tlv::Append<MultiPanJoinerPanIdTlv>(*message, aMessage.GetPanId()));
     }
 #endif
 
@@ -197,35 +191,20 @@ template <> void JoinerRouter::HandleTmf<kUriRelayTx>(Coap::Msg &aMsg)
         LogInfo("Received kek");
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        if (Get<KeyManager>().GetPanIdCount() > 0)
         {
-            // The joiner is entrusted with the key of the PAN the
-            // Commissioner accepted for it, which must be the PAN its
-            // frames arrive on here. This node calculates that PAN's key
-            // itself: the Commissioner never sends a key.
-            Mac::ExtAddress joinerAddress;
-            Mac::PanId      observedPanId;
-            uint16_t        acceptedPanId;
-            bool            observed;
-
-            joinerAddress.SetFromIid(joinerIid);
-            observed = Get<Mac::Mac>().FindPeerPanId(joinerAddress, observedPanId);
-
-            if (Tlv::Find<MultiPanJoinerPanIdTlv>(aMsg.mMessage, acceptedPanId) == kErrorNone)
+            // The joiner is entrusted with the key of the end-device PAN
+            // the Commissioner accepted for it (the PAN its frames arrived
+            // on). This node calculates that PAN's key itself: the
+            // Commissioner never sends a key. Without the PAN there is no
+            // entrust.
+            if ((Tlv::Find<MultiPanJoinerPanIdTlv>(aMsg.mMessage, panId) != kErrorNone) ||
+                !Get<KeyManager>().IsEndDevicePan(panId))
             {
-                if (!observed || (observedPanId != acceptedPanId))
-                {
-                    // (The relayed DTLS record was already sent, so
-                    // `error` stays `kErrorNone`: it must not be freed.)
-                    LogWarn("Commissioner accepted PAN 0x%04x but joiner is on 0x%04x; not entrusting",
-                            acceptedPanId, observed ? observedPanId : Mac::kPanIdBroadcast);
-                    ExitNow();
-                }
-
-                panId = acceptedPanId;
-            }
-            else if (observed)
-            {
-                panId = observedPanId;
+                // (The relayed DTLS record was already sent, so
+                // `error` stays `kErrorNone`: it must not be freed.)
+                LogWarn("Commissioner did not accept an end-device PAN for the joiner; not entrusting");
+                ExitNow();
             }
         }
 #endif
@@ -323,24 +302,6 @@ exit:
     return error;
 }
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-
-uint16_t JoinerRouter::AllocateRoundRobinPanId(void)
-{
-    const PanIdAssignment *assignment = Get<KeyManager>().AllocateNextPanId();
-    uint16_t               panId      = Mac::kPanIdBroadcast;
-
-    if (assignment != nullptr)
-    {
-        panId = assignment->mPanId;
-        LogMultiPan("Round-robin PAN 0x%04x for a joiner without EUI-64", panId);
-    }
-
-    return panId;
-}
-
-#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-
 Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(const JoinerEntrustMetadata &aMetadata)
 {
     static const Tlv::Type kTlvTypes[] = {
@@ -383,6 +344,10 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(const JoinerEntrustMeta
 
             memcpy(networkKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
             SuccessOrExit(error = dataset.Write<NetworkKeyTlv>(networkKey));
+
+            // The joiner must neither learn the real PSKc nor be able to
+            // obtain the network key through the Security Policy.
+            SuccessOrExit(error = keyManager.ApplyEndDeviceCredentials(dataset, panId));
             LogMultiPan("Entrust: using PAN 0x%04x / NetworkKey for joiner", assignment->mPanId);
         }
         else if (keyManager.GetPanIdCount() > 0)

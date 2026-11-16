@@ -61,14 +61,34 @@ Registry::Registry(Instance &aInstance)
     , mVersion(0)
     , mNumPendingChanges(0)
     , mNumChangesInFlight(0)
+    , mFetchVersion(0)
+    , mFetchHash(0)
+    , mFetchPeerRloc16(kLeaderRloc16Marker)
+    , mFetchCount(0)
+    , mFetchTotal(0)
+    , mFetchRestarts(0)
     , mFetchInFlight(false)
     , mFetchNeeded(false)
-    , mMergeAfterFetch(false)
+    , mFetchFromLeader(true)
+    , mFetchExpected(false)
     , mIsPublished(false)
     , mPublishedVersion(0)
     , mPublishedHash(0)
-    , mPartitionId(0)
+    , mGensAhead(false)
+    , mSyncedValid(false)
+    , mSyncedVersion(0)
+    , mSyncedHash(0)
+    , mNotifyInFlight(false)
+    , mNotifyAllowedTime(0)
+    , mNumAttachQueued(0)
+    , mAttachInFlight(false)
+    , mIsLeader(false)
+    , mInSyncWindow(false)
+    , mSyncWindowEnd(0)
     , mTimer(aInstance)
+    , mNotifyTimer(aInstance)
+    , mAttachTimer(aInstance)
+    , mLeaderTimer(aInstance)
 {
     for (Entry &entry : mEntries)
     {
@@ -76,6 +96,28 @@ Registry::Registry(Instance &aInstance)
     }
 
     ClearAllBytes(mGroupKeyGens);
+    ClearAllBytes(mGroupLive);
+    ClearAllBytes(mFetched);
+
+    for (AttachReport &report : mAttachQueue)
+    {
+        report.Clear();
+    }
+
+    for (TimeMilli &time : mSlotOpenTime)
+    {
+        time = TimeMilli(0);
+    }
+
+    for (RecentBind &recent : mRecentBinds)
+    {
+        recent.Clear();
+    }
+
+    for (BufferedReport &report : mBufferedReports)
+    {
+        report.Clear();
+    }
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -97,9 +139,80 @@ const Registry::Entry *Registry::FindEntry(const Mac::ExtAddress &aEui64) const
     return rval;
 }
 
-Registry::Entry *Registry::FindEntry(const Mac::ExtAddress &aEui64)
+Registry::Entry *Registry::FindEntryForUpdate(const Mac::ExtAddress &aEui64)
 {
     return AsNonConst(AsConst(this)->FindEntry(aEui64));
+}
+
+Registry::Entry *Registry::FindFreeEntry(void)
+{
+    Entry *rval = nullptr;
+
+    for (Entry &entry : mEntries)
+    {
+        if (!entry.IsInUse())
+        {
+            rval = &entry;
+            break;
+        }
+    }
+
+    return rval;
+}
+
+Registry::Entry *Registry::FindBoundEntry(uint8_t aGroupId, const Mac::ExtAddress &aExtAddress)
+{
+    Entry *rval = nullptr;
+
+    for (Entry &entry : mEntries)
+    {
+        if (entry.IsInUse() && (entry.GetOnboardedGroupId() == aGroupId) && entry.IsBound() &&
+            (entry.GetExtAddress() == aExtAddress))
+        {
+            rval = &entry;
+            break;
+        }
+    }
+
+    return rval;
+}
+
+uint8_t Registry::CountOpenSlots(uint8_t aGroupId, Entry *&aOpenEntry)
+{
+    uint8_t count = 0;
+
+    aOpenEntry = nullptr;
+
+    for (Entry &entry : mEntries)
+    {
+        if (entry.IsInUse() && entry.IsOnboardingSlotOpen() && (entry.GetOnboardedGroupId() == aGroupId))
+        {
+            if (aOpenEntry == nullptr)
+            {
+                aOpenEntry = &entry;
+            }
+
+            count++;
+        }
+    }
+
+    return count;
+}
+
+bool Registry::HasAnyEntry(void) const
+{
+    bool hasEntry = false;
+
+    for (const Entry &entry : mEntries)
+    {
+        if (entry.IsInUse())
+        {
+            hasEntry = true;
+            break;
+        }
+    }
+
+    return hasEntry;
 }
 
 uint8_t Registry::FindGroupId(const Mac::ExtAddress &aEui64) const
@@ -117,7 +230,7 @@ bool Registry::IsGroupInUse(uint8_t aGroupId) const
 
     for (const Entry &entry : mEntries)
     {
-        if (entry.GetGroupId() == aGroupId)
+        if (entry.IsInUse() && ((entry.GetGroupId() == aGroupId) || (entry.GetOnboardedGroupId() == aGroupId)))
         {
             inUse = true;
             break;
@@ -130,18 +243,54 @@ exit:
 
 bool Registry::IsSoloGroupOfAnother(uint8_t aGroupId, const Mac::ExtAddress &aExcept) const
 {
-    bool isSolo = false;
+    // Also TRUE when no other device has the group as its group but some
+    // other device is still onboarded on it (it was moved to another
+    // group and keeps the old PAN until it is onboarded again): a new
+    // member would share that PAN and key with it.
+
+    bool isSolo       = false;
+    bool hasMember    = false;
+    bool isLeftBehind = false;
 
     for (const Entry &entry : mEntries)
     {
-        if (entry.IsInUse() && (entry.GetGroupId() == aGroupId) && entry.IsSolo() && (entry.GetEui64() != aExcept))
+        if (!entry.IsInUse() || (entry.GetEui64() == aExcept))
         {
-            isSolo = true;
+            continue;
+        }
+
+        if (entry.GetGroupId() == aGroupId)
+        {
+            hasMember = true;
+            isSolo    = isSolo || entry.IsSolo();
+        }
+        else if (entry.GetOnboardedGroupId() == aGroupId)
+        {
+            isLeftBehind = true;
+        }
+    }
+
+    return isSolo || (!hasMember && isLeftBehind);
+}
+
+bool Registry::IsOnboardingSlotOpenForOther(uint8_t aGroupId, const Mac::ExtAddress &aEui64) const
+{
+    bool isOpen = false;
+
+    VerifyOrExit(aGroupId != kUnboundGroupId);
+
+    for (const Entry &entry : mEntries)
+    {
+        if (entry.IsInUse() && entry.IsOnboardingSlotOpen() && (entry.GetOnboardedGroupId() == aGroupId) &&
+            (entry.GetEui64() != aEui64))
+        {
+            isOpen = true;
             break;
         }
     }
 
-    return isSolo;
+exit:
+    return isOpen;
 }
 
 uint8_t Registry::GetGroupKeyGeneration(uint8_t aGroupId) const
@@ -149,35 +298,95 @@ uint8_t Registry::GetGroupKeyGeneration(uint8_t aGroupId) const
     return (aGroupId <= kMaxGroupId) ? mGroupKeyGens[aGroupId] : 0;
 }
 
-uint16_t Registry::GetHash(void) const
+bool Registry::IsChildAdmissible(Mac::PanId aPanId, const Mac::ExtAddress &aExtAddress) const
 {
-    // FNV-1a over the entries in use (in order) and the key
-    // generations, folded to 16 bits. Every copy fetched from the
-    // Leader keeps the Leader's order, so equal content hashes equal.
+    bool    admissible = false;
+    uint8_t groupId    = Get<KeyManager>().GetGroupIdForPan(aPanId);
 
-    uint32_t hash = 2166136261u;
+    VerifyOrExit(groupId != kUnboundGroupId);
 
     for (const Entry &entry : mEntries)
     {
-        const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&entry);
+        if (entry.IsInUse() && (entry.GetOnboardedGroupId() == groupId) &&
+            (entry.IsOnboardingSlotOpen() || (entry.IsBound() && (entry.GetExtAddress() == aExtAddress))))
+        {
+            admissible = true;
+            break;
+        }
+    }
 
-        if (!entry.IsInUse())
+exit:
+    return admissible;
+}
+
+uint16_t Registry::ComputeHash(const Entry *aEntries, const uint8_t *aGroupKeyGens)
+{
+    // Per-entry FNV-1a hashes are summed (so the entry order does not
+    // matter), then mixed with the key generations (FNV-1a) and folded
+    // to 16 bits.
+
+    uint32_t sum = 0;
+    uint32_t hash;
+
+    for (uint16_t index = 0; index < kMaxEntries; index++)
+    {
+        const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&aEntries[index]);
+        uint32_t       entryHash;
+
+        if (!aEntries[index].IsInUse())
         {
             continue;
         }
 
+        entryHash = 2166136261u;
+
         for (uint16_t i = 0; i < sizeof(Entry); i++)
         {
-            hash = (hash ^ bytes[i]) * 16777619u;
+            entryHash = (entryHash ^ bytes[i]) * 16777619u;
         }
+
+        sum += entryHash;
     }
 
-    for (uint8_t gen : mGroupKeyGens)
+    hash = 2166136261u ^ sum;
+
+    for (uint16_t groupId = 0; groupId <= kMaxGroupId; groupId++)
     {
-        hash = (hash ^ gen) * 16777619u;
+        hash = (hash ^ aGroupKeyGens[groupId]) * 16777619u;
     }
 
     return static_cast<uint16_t>((hash >> 16) ^ (hash & 0xffff));
+}
+
+uint16_t Registry::GetHash(void) const { return ComputeHash(mEntries, mGroupKeyGens); }
+
+bool Registry::IsNewer(uint32_t aVersion, uint16_t aHash, uint32_t aOtherVersion, uint16_t aOtherHash)
+{
+    return (aVersion != aOtherVersion) ? (aVersion > aOtherVersion) : (aHash > aOtherHash);
+}
+
+bool Registry::IsValidEntry(const Entry &aEntry)
+{
+    return aEntry.IsInUse() && (aEntry.GetGroupId() <= kMaxGroupId) && (aEntry.GetOnboardedGroupId() <= kMaxGroupId) &&
+           ((aEntry.mFlags & ~Entry::kFlagsMask) == 0) &&
+           (!aEntry.IsOnboardingSlotOpen() || aEntry.IsOnboarded());
+}
+
+bool Registry::GetSenderRloc16(const Coap::Msg &aMsg, uint16_t &aRloc16) const
+{
+    // A TMF request received from the Thread network whose source is an RLOC.
+
+    bool                isValid = false;
+    const Ip6::Address &peer    = aMsg.mMessageInfo.GetPeerAddr();
+
+    VerifyOrExit(!aMsg.mMessageInfo.IsHostInterface());
+    VerifyOrExit(Get<Mle::Mle>().IsRoutingLocator(peer));
+
+    aRloc16 = peer.GetIid().GetLocator();
+    isValid = true;
+
+exit:
+    return isValid;
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -187,7 +396,8 @@ Error Registry::ApplyChange(const Change &aChange, bool aAtLeader)
 {
     // Applies a change to this copy. At the Leader, a change that is
     // already applied (e.g. the commissioner is the Leader and applied
-    // it first) is accepted as a no-op.
+    // it first) is accepted as a no-op. Key generations are never
+    // touched here (see `ReleaseFreedGroups()`).
 
     Error   error   = kErrorNone;
     uint8_t groupId = aChange.mGroupId;
@@ -197,89 +407,53 @@ Error Registry::ApplyChange(const Change &aChange, bool aAtLeader)
     {
     case kOpSet:
     case kOpSetSolo:
-    case kOpMerge:
-    case kOpMergeSolo:
     {
-        bool    solo    = (aChange.mOp == kOpSetSolo) || (aChange.mOp == kOpMergeSolo);
-        bool    isMerge = (aChange.mOp == kOpMerge) || (aChange.mOp == kOpMergeSolo);
-        uint8_t previousGroupId;
+        bool solo = (aChange.mOp == kOpSetSolo);
 
         VerifyOrExit((groupId != kUnboundGroupId) && (groupId <= kMaxGroupId), error = kErrorInvalidArgs);
 
-        entry = FindEntry(aChange.mEui64);
+        entry = FindEntryForUpdate(aChange.mEui64);
 
-        if (isMerge)
+        if ((entry != nullptr) && (entry->GetGroupId() == groupId) && (entry->IsSolo() == solo))
         {
-            // Union of two partitions' registries: the Leader's entry
-            // wins every conflict.
-            if (entry != nullptr)
-            {
-                if ((entry->GetGroupId() != groupId) || (entry->IsSolo() != solo))
-                {
-                    LogNote("Merge conflict for %s: keeping group %u (not %u)",
-                            aChange.mEui64.ToString().AsCString(), entry->GetGroupId(), groupId);
-                }
+            ExitNow();
+        }
 
-                ExitNow();
-            }
-
-            if (solo ? IsGroupInUse(groupId) : IsSoloGroupOfAnother(groupId, aChange.mEui64))
+        if (solo)
+        {
+            // A solo group is its device's alone (nobody else has it as
+            // its group, or is still onboarded on it).
+            for (const Entry &other : mEntries)
             {
-                LogNote("Merge conflict for %s: group %u is taken", aChange.mEui64.ToString().AsCString(), groupId);
-                ExitNow();
+                VerifyOrExit(!other.IsInUse() || (other.GetEui64() == aChange.mEui64) ||
+                                 ((other.GetGroupId() != groupId) && (other.GetOnboardedGroupId() != groupId)),
+                             error = kErrorAlready);
             }
         }
         else
         {
-            if ((entry != nullptr) && (entry->GetGroupId() == groupId) && (entry->IsSolo() == solo))
-            {
-                ExitNow();
-            }
-
-            if (solo)
-            {
-                // A solo group is its device's alone.
-                for (const Entry &other : mEntries)
-                {
-                    VerifyOrExit(!other.IsInUse() || (other.GetGroupId() != groupId) ||
-                                     (other.GetEui64() == aChange.mEui64),
-                                 error = kErrorAlready);
-                }
-            }
-            else
-            {
-                VerifyOrExit(!IsSoloGroupOfAnother(groupId, aChange.mEui64), error = kErrorAlready);
-            }
+            VerifyOrExit(!IsSoloGroupOfAnother(groupId, aChange.mEui64), error = kErrorAlready);
         }
 
         if (entry == nullptr)
         {
-            for (Entry &freeEntry : mEntries)
-            {
-                if (!freeEntry.IsInUse())
-                {
-                    entry = &freeEntry;
-                    break;
-                }
-            }
-
+            entry = FindFreeEntry();
             VerifyOrExit(entry != nullptr, error = kErrorNoBufs);
+
+            entry->Clear();
+            entry->mEui64 = aChange.mEui64;
         }
 
-        previousGroupId = entry->GetGroupId();
-        entry->Set(aChange.mEui64, groupId, solo);
+        // The onboarded state of an existing entry is kept.
+        entry->mGroupId = groupId;
+        entry->SetSolo(solo);
+
         LogInfo("%s -> group %u%s", aChange.mEui64.ToString().AsCString(), groupId, solo ? " (solo)" : "");
-
-        if ((previousGroupId != kUnboundGroupId) && (previousGroupId != groupId))
-        {
-            ReleaseGroupIfUnused(previousGroupId);
-        }
-
         break;
     }
 
     case kOpRemove:
-        entry = FindEntry(aChange.mEui64);
+        entry = FindEntryForUpdate(aChange.mEui64);
 
         if (entry == nullptr)
         {
@@ -290,37 +464,40 @@ Error Registry::ApplyChange(const Change &aChange, bool aAtLeader)
         groupId = entry->GetGroupId();
         entry->Clear();
         LogInfo("%s removed (was group %u)", aChange.mEui64.ToString().AsCString(), groupId);
-        ReleaseGroupIfUnused(groupId);
         break;
 
     case kOpRemoveGroup:
-        if (!IsGroupInUse(groupId))
+    {
+        bool found = false;
+
+        for (Entry &member : mEntries)
+        {
+            if (member.IsInUse() && (member.GetGroupId() == groupId))
+            {
+                member.Clear();
+                found = true;
+            }
+        }
+
+        if (!found)
         {
             error = aAtLeader ? kErrorNone : kErrorNotFound;
             ExitNow();
         }
 
-        for (Entry &member : mEntries)
-        {
-            if (member.GetGroupId() == groupId)
-            {
-                member.Clear();
-            }
-        }
-
         LogInfo("Group %u removed", groupId);
-        ReleaseGroupIfUnused(groupId);
         break;
+    }
 
-    case kOpSetKeyGen:
-        VerifyOrExit((groupId != kUnboundGroupId) && (groupId <= kMaxGroupId), error = kErrorInvalidArgs);
+    case kOpOnboarding:
+        entry = FindEntryForUpdate(aChange.mEui64);
 
-        if (IsNewerGeneration(aChange.mValue, mGroupKeyGens[groupId]))
-        {
-            mGroupKeyGens[groupId] = aChange.mValue;
-            LogInfo("Group %u: key generation %u", groupId, aChange.mValue);
-        }
+        VerifyOrExit((entry != nullptr) && (entry->GetGroupId() == groupId), error = kErrorNotFound);
 
+        entry->mOnboardedGroupId = groupId;
+        entry->mExtAddress.Clear();
+        entry->SetSlotOpen(true);
+        LogInfo("%s onboarding on group %u", aChange.mEui64.ToString().AsCString(), groupId);
         break;
 
     default:
@@ -332,19 +509,55 @@ exit:
     return error;
 }
 
-void Registry::ReleaseGroupIfUnused(uint8_t aGroupId)
+bool Registry::ReleaseFreedGroups(void)
 {
-    // A freed Group ID gets a new key generation, so the next devices
-    // to use it never get a key an earlier device had.
+    // A group that was in use as of the last committed state and is now
+    // completely free (no entry has it as its group or its onboarded
+    // group) gets a new key generation, so the next devices to use it
+    // never get a key an earlier device had.
 
-    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= kMaxGroupId));
-    VerifyOrExit(!IsGroupInUse(aGroupId));
+    bool bumped = false;
 
-    mGroupKeyGens[aGroupId]++;
-    LogInfo("Group %u is free (key generation %u)", aGroupId, mGroupKeyGens[aGroupId]);
+    for (uint16_t id = 1; id <= kMaxGroupId; id++)
+    {
+        uint8_t groupId = static_cast<uint8_t>(id);
+        bool    inUse   = IsGroupInUse(groupId);
 
-exit:
-    return;
+        if (mGroupLive[groupId] && !inUse)
+        {
+            mGroupKeyGens[groupId]++;
+            bumped = true;
+            LogInfo("Group %u is free (key generation %u)", groupId, mGroupKeyGens[groupId]);
+        }
+
+        mGroupLive[groupId] = inUse;
+    }
+
+    return bumped;
+}
+
+bool Registry::MergeNewerGenerations(const uint8_t *aGroupKeyGens)
+{
+    bool merged = false;
+
+    for (uint16_t id = 1; id <= kMaxGroupId; id++)
+    {
+        if (IsNewerGeneration(aGroupKeyGens[id], mGroupKeyGens[id]))
+        {
+            mGroupKeyGens[id] = aGroupKeyGens[id];
+            merged            = true;
+        }
+    }
+
+    return merged;
+}
+
+void Registry::SyncLiveGroups(void)
+{
+    for (uint16_t id = 1; id <= kMaxGroupId; id++)
+    {
+        mGroupLive[id] = IsGroupInUse(static_cast<uint8_t>(id));
+    }
 }
 
 Error Registry::SubmitChange(const Change &aChange)
@@ -376,7 +589,6 @@ Error Registry::SetMember(const Mac::ExtAddress &aEui64, uint8_t aGroupId, bool 
     change.mOp      = aSolo ? kOpSetSolo : kOpSet;
     change.mEui64   = aEui64;
     change.mGroupId = aGroupId;
-    change.mValue   = 0;
 
     return SubmitChange(change);
 }
@@ -388,7 +600,6 @@ Error Registry::RemoveMember(const Mac::ExtAddress &aEui64)
     change.mOp      = kOpRemove;
     change.mEui64   = aEui64;
     change.mGroupId = kUnboundGroupId;
-    change.mValue   = 0;
 
     return SubmitChange(change);
 }
@@ -400,33 +611,32 @@ Error Registry::RemoveGroup(uint8_t aGroupId)
     change.mOp = kOpRemoveGroup;
     change.mEui64.Clear();
     change.mGroupId = aGroupId;
-    change.mValue   = 0;
 
     return SubmitChange(change);
 }
 
-Error Registry::BumpGroupKeyGeneration(uint8_t aGroupId)
+Error Registry::MarkOnboarding(const Mac::ExtAddress &aEui64, uint8_t aGroupId)
 {
-    Error  error = kErrorNone;
     Change change;
 
-    VerifyOrExit(IsGroupInUse(aGroupId), error = kErrorNotFound);
-
-    change.mOp = kOpSetKeyGen;
-    change.mEui64.Clear();
+    change.mOp      = kOpOnboarding;
+    change.mEui64   = aEui64;
     change.mGroupId = aGroupId;
-    change.mValue   = static_cast<uint8_t>(mGroupKeyGens[aGroupId] + 1);
 
-    error = SubmitChange(change);
-
-exit:
-    return error;
+    return SubmitChange(change);
 }
 
 void Registry::HandleContentChanged(void)
 {
     ApplyKeyGenerations();
-    Save();
+
+    // Never save changes the Leader has not accepted yet.
+    if (mNumPendingChanges == 0)
+    {
+        Save();
+    }
+
+    Reconcile();
 }
 
 void Registry::ApplyKeyGenerations(void)
@@ -434,6 +644,31 @@ void Registry::ApplyKeyGenerations(void)
     static_assert(kMaxGroupId == KeyManager::kMaxPans, "Group IDs must match the PAN key slots");
 
     Get<KeyManager>().SetGroupKeyGenerations(mGroupKeyGens);
+}
+
+void Registry::Reconcile(void)
+{
+    // Evicts every child on an end-device PAN that the registry does not
+    // admit (any more): an offboarded or unbound device.
+
+    VerifyOrExit(Get<KeyManager>().GetPanIdCount() > 0);
+
+    // A node that never synchronized has nothing to judge by.
+    VerifyOrExit((mVersion != 0) || HasAnyEntry());
+
+    for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
+    {
+        if (Get<KeyManager>().IsEndDevicePan(child.GetPanId()) &&
+            !IsChildAdmissible(child.GetPanId(), child.GetExtAddress()))
+        {
+            LogNote("Evicting child %s (PAN 0x%04x): not admitted by the registry",
+                    child.GetExtAddress().ToString().AsCString(), child.GetPanId());
+            Get<Mle::Mle>().RemoveNeighbor(child);
+        }
+    }
+
+exit:
+    return;
 }
 
 void Registry::TakeSnapshot(Snapshot &aSnapshot) const
@@ -450,63 +685,193 @@ void Registry::RestoreSnapshot(const Snapshot &aSnapshot)
     mVersion = aSnapshot.mVersion;
 }
 
+void Registry::RemovePendingChanges(uint8_t aCount)
+{
+    aCount = Min(aCount, mNumPendingChanges);
+
+    for (uint8_t i = aCount; i < mNumPendingChanges; i++)
+    {
+        mPendingChanges[i - aCount] = mPendingChanges[i];
+    }
+
+    mNumPendingChanges = static_cast<uint8_t>(mNumPendingChanges - aCount);
+}
+
+void Registry::ReapplyPendingChanges(void)
+{
+    // After a copy from the Leader replaced ours, changes of ours the
+    // Leader has not accepted yet stay applied. A change that does not
+    // apply on top of the new copy is dropped.
+
+    uint8_t index = 0;
+
+    while (index < mNumPendingChanges)
+    {
+        Error error = ApplyChange(mPendingChanges[index], /* aAtLeader */ false);
+
+        if (error == kErrorNone)
+        {
+            index++;
+            continue;
+        }
+
+        LogWarn("Dropping registry change %u: %s", index, ErrorToString(error));
+
+        for (uint8_t i = static_cast<uint8_t>(index + 1); i < mNumPendingChanges; i++)
+        {
+            mPendingChanges[i - 1] = mPendingChanges[i];
+        }
+
+        mNumPendingChanges--;
+    }
+}
+
 //---------------------------------------------------------------------------------------------------------------------
 // Settings
 
-void Registry::Save(void) const
+void Registry::Save(void)
 {
-    uint8_t  buffer[sizeof(uint32_t) + kMaxGroupId + 1 + kMaxEntries * sizeof(Entry)];
-    uint16_t length = 0;
+    // The header (format, version, key generations) and one record per
+    // entry. The header is first written with version 0 (no entries),
+    // so a reset in the middle of rewriting the entries restores an
+    // empty registry (with its key generations) rather than a mix.
 
-    LittleEndian::WriteUint32(mVersion, &buffer[length]);
-    length += sizeof(uint32_t);
+    Error           error;
+    uint8_t         header[kSettingsHeaderSize];
+    SettingsDriver &settings = Get<SettingsDriver>();
 
-    memcpy(&buffer[length], mGroupKeyGens, sizeof(mGroupKeyGens));
-    length += sizeof(mGroupKeyGens);
+    header[0] = kSettingsFormat;
+    LittleEndian::WriteUint32(0, &header[1]);
+    memcpy(&header[1 + sizeof(uint32_t)], mGroupKeyGens, sizeof(mGroupKeyGens));
+
+    SuccessOrExit(error = settings.Set(kSettingsKey, header, sizeof(header)));
+
+    IgnoreError(settings.Delete(kEntriesSettingsKey));
 
     for (const Entry &entry : mEntries)
     {
         if (entry.IsInUse())
         {
-            memcpy(&buffer[length], &entry, sizeof(Entry));
-            length += sizeof(Entry);
+            SuccessOrExit(error = settings.Add(kEntriesSettingsKey, &entry, sizeof(Entry)));
         }
     }
 
-    if (Get<SettingsDriver>().Set(kSettingsKey, buffer, length) != kErrorNone)
+    LittleEndian::WriteUint32(mVersion, &header[1]);
+    SuccessOrExit(error = settings.Set(kSettingsKey, header, sizeof(header)));
+
+exit:
+    if (error != kErrorNone)
     {
-        LogWarn("Failed to save the registry");
+        LogWarn("Failed to save the registry: %s", ErrorToString(error));
     }
 }
 
 void Registry::Restore(void)
 {
-    uint8_t  buffer[sizeof(uint32_t) + kMaxGroupId + 1 + kMaxEntries * sizeof(Entry)];
-    uint16_t length = sizeof(buffer);
-    uint16_t offset;
-    uint8_t  index = 0;
+    uint8_t  header[kSettingsHeaderSize];
+    uint16_t length = sizeof(header);
+    uint8_t  count  = 0;
 
-    SuccessOrExit(Get<SettingsDriver>().Get(kSettingsKey, buffer, &length));
-    VerifyOrExit(length >= sizeof(uint32_t) + sizeof(mGroupKeyGens));
-    length = Min<uint16_t>(length, sizeof(buffer));
+    if (Get<SettingsDriver>().Get(kSettingsKey, header, &length) != kErrorNone)
+    {
+        MigrateLegacySettings();
+        ExitNow();
+    }
 
-    mVersion = LittleEndian::ReadUint32(buffer);
-    memcpy(mGroupKeyGens, &buffer[sizeof(uint32_t)], sizeof(mGroupKeyGens));
+    VerifyOrExit((length == kSettingsHeaderSize) && (header[0] == kSettingsFormat));
 
     for (Entry &entry : mEntries)
     {
         entry.Clear();
     }
 
-    for (offset = sizeof(uint32_t) + sizeof(mGroupKeyGens); (offset + sizeof(Entry) <= length) && (index < kMaxEntries);
-         offset += sizeof(Entry))
+    mVersion = LittleEndian::ReadUint32(&header[1]);
+    memcpy(mGroupKeyGens, &header[1 + sizeof(uint32_t)], sizeof(mGroupKeyGens));
+    mGroupKeyGens[0] = 0;
+
+    // Version 0 is a registry that was being rewritten (or never had a
+    // change): it has no entries.
+    if (mVersion != 0)
     {
-        memcpy(&mEntries[index++], &buffer[offset], sizeof(Entry));
+        for (int index = 0; count < kMaxEntries; index++)
+        {
+            Entry    entry;
+            uint16_t entryLength = sizeof(Entry);
+
+            if (Get<SettingsDriver>().Get(kEntriesSettingsKey, index, &entry, &entryLength) != kErrorNone)
+            {
+                break;
+            }
+
+            if ((entryLength != sizeof(Entry)) || !IsValidEntry(entry) || (FindEntry(entry.GetEui64()) != nullptr))
+            {
+                continue;
+            }
+
+            mEntries[count++] = entry;
+        }
     }
 
-    LogInfo("Restored registry version %lu, %u devices", ToUlong(mVersion), index);
-
+    SyncLiveGroups();
     ApplyKeyGenerations();
+
+    LogInfo("Restored registry version %lu, %u devices", ToUlong(mVersion), count);
+
+exit:
+    return;
+}
+
+void Registry::MigrateLegacySettings(void)
+{
+    // The earlier format: one record `version(4, LE) | key generations(65) | entries`, each entry
+    // `EUI-64(8) | groupId(1) | flags(1)`. Entries are converted as not onboarded.
+
+    uint8_t  buffer[sizeof(uint32_t) + kMaxGroupId + 1 + kMaxEntries * kLegacyEntrySize];
+    uint16_t length = sizeof(buffer);
+    uint8_t  count  = 0;
+
+    SuccessOrExit(Get<SettingsDriver>().Get(kLegacySettingsKey, buffer, &length));
+    VerifyOrExit(length >= sizeof(uint32_t) + sizeof(mGroupKeyGens));
+    length = Min<uint16_t>(length, static_cast<uint16_t>(sizeof(buffer)));
+
+    for (Entry &entry : mEntries)
+    {
+        entry.Clear();
+    }
+
+    mVersion = LittleEndian::ReadUint32(buffer);
+    memcpy(mGroupKeyGens, &buffer[sizeof(uint32_t)], sizeof(mGroupKeyGens));
+    mGroupKeyGens[0] = 0;
+
+    for (uint16_t offset = sizeof(uint32_t) + sizeof(mGroupKeyGens);
+         (offset + kLegacyEntrySize <= length) && (count < kMaxEntries); offset += kLegacyEntrySize)
+    {
+        Entry entry;
+
+        entry.Clear();
+        memcpy(entry.mEui64.m8, &buffer[offset], sizeof(entry.mEui64.m8));
+        entry.mGroupId = buffer[offset + sizeof(entry.mEui64.m8)];
+        entry.SetSolo((buffer[offset + sizeof(entry.mEui64.m8) + 1] & 1) != 0);
+
+        if (!IsValidEntry(entry) || (FindEntry(entry.GetEui64()) != nullptr))
+        {
+            continue;
+        }
+
+        mEntries[count++] = entry;
+    }
+
+    if ((mVersion == 0) && (count > 0))
+    {
+        mVersion = 1;
+    }
+
+    SyncLiveGroups();
+    ApplyKeyGenerations();
+    Save();
+    IgnoreError(Get<SettingsDriver>().Delete(kLegacySettingsKey));
+
+    LogNote("Migrated the registry (version %lu, %u devices) to the new settings format", ToUlong(mVersion), count);
 
 exit:
     return;
@@ -591,10 +956,10 @@ bool Registry::FindAnnouncement(uint32_t &aVersion, uint16_t &aHash) const
     // Only the current Leader's announcement counts: a former Leader's
     // may still be in the Network Data for a while.
 
-    bool                       found = false;
-    NetworkData::Iterator      iterator = NetworkData::kIteratorInit;
-    NetworkData::ServiceConfig config;
+    bool                       found        = false;
+    NetworkData::Iterator      iterator     = NetworkData::kIteratorInit;
     uint16_t                   leaderRloc16 = Get<Mle::Mle>().GetLeaderRloc16();
+    NetworkData::ServiceConfig config;
 
     while (Get<NetworkData::Leader>().GetNext(iterator, config) == kErrorNone)
     {
@@ -622,16 +987,43 @@ bool Registry::FindAnnouncement(uint32_t &aVersion, uint16_t &aHash) const
 
 void Registry::CheckAnnouncement(void)
 {
+    // Compares the Leader's announcement with this copy: fetches the
+    // Leader's copy if it is newer, or tells the Leader about ours if
+    // ours is newer.
+
     uint32_t version;
     uint16_t hash;
+    uint16_t myHash;
 
-    VerifyOrExit(!Get<Mle::Mle>().IsLeader());
+    VerifyOrExit(!Get<Mle::Mle>().IsLeader() && Get<Mle::Mle>().IsAttached());
+
+    // Our own changes (not yet accepted) and a fetch under way come first.
+    VerifyOrExit((mNumPendingChanges == 0) && !mFetchInFlight && !mFetchNeeded);
     VerifyOrExit(FindAnnouncement(version, hash));
 
-    if ((version != mVersion) || (hash != GetHash()) || mMergeAfterFetch)
+    myHash = GetHash();
+    VerifyOrExit((version != mVersion) || (hash != myHash));
+
+    // The copy we adopted from the Leader is the announced one (even if
+    // its key generations were merged with newer ones of ours). If some
+    // of ours were newer, the Leader must take them.
+    if (mSyncedValid && (version == mSyncedVersion) && (hash == mSyncedHash))
     {
-        mFetchNeeded = true;
-        SendFetch();
+        if (mGensAhead)
+        {
+            SendNotify();
+        }
+
+        ExitNow();
+    }
+
+    if (IsNewer(version, hash, mVersion, myHash))
+    {
+        StartFetch(/* aFromLeader */ true, kLeaderRloc16Marker, /* aHasExpected */ false, 0, 0);
+    }
+    else
+    {
+        SendNotify();
     }
 
 exit:
@@ -640,97 +1032,97 @@ exit:
 
 void Registry::HandleNotifierEvents(Events aEvents)
 {
-    uint32_t partitionId;
+    bool isLeader;
 
     VerifyOrExit(aEvents.ContainsAny(kEventThreadRoleChanged | kEventThreadNetdataChanged |
                                      kEventThreadPartitionIdChanged));
 
-    if (!Get<Mle::Mle>().IsAttached())
+    isLeader = Get<Mle::Mle>().IsLeader();
+
+    if (isLeader != mIsLeader)
     {
-        ExitNow();
+        mIsLeader = isLeader;
+
+        if (isLeader)
+        {
+            BecomeLeader();
+        }
+        else
+        {
+            StepDown();
+        }
     }
 
-    partitionId = Get<Mle::Mle>().GetLeaderData().GetPartitionId();
-
-    if (partitionId != mPartitionId)
-    {
-        // Moved to another partition (not the first attach after a
-        // boot): push the entries its Leader lacks once its copy is
-        // fetched. A Leader's copy is authoritative as it is.
-        mMergeAfterFetch = (mPartitionId != 0) && !Get<Mle::Mle>().IsLeader();
-        mPartitionId     = partitionId;
-    }
+    VerifyOrExit(Get<Mle::Mle>().IsAttached());
 
     UpdateAnnouncement();
     CheckAnnouncement();
+
+    // Pending attach reports and writes were waiting for the network.
+    SendAttach();
+    SendWrite();
 
 exit:
     return;
 }
 
-//---------------------------------------------------------------------------------------------------------------------
-// Messages
-
-Error Registry::AppendContent(Coap::Message &aMessage) const
+void Registry::HandleTimer(void)
 {
-    Error    error;
-    uint16_t numEntries = 0;
-
-    SuccessOrExit(error = Tlv::Append<VersionTlv>(aMessage, mVersion));
-    SuccessOrExit(error = Tlv::AppendTlv(aMessage, kGenerationsTlv, &mGroupKeyGens[1], kMaxGroupId));
-
-    for (const Entry &entry : mEntries)
+    if (mFetchNeeded)
     {
-        numEntries += entry.IsInUse() ? 1 : 0;
+        SendFetch();
     }
-
-    SuccessOrExit(error = Tlv::AppendTlvHeader(aMessage, kEntriesTlv, numEntries * sizeof(Entry)));
-
-    for (const Entry &entry : mEntries)
+    else if ((mNumPendingChanges > 0) && (mNumChangesInFlight == 0))
     {
-        if (entry.IsInUse())
-        {
-            SuccessOrExit(error = aMessage.Append(entry));
-        }
+        SendWrite();
     }
+    else
+    {
+        CheckAnnouncement();
+    }
+}
+
+//---------------------------------------------------------------------------------------------------------------------
+// Fetching (paged)
+
+Error Registry::ReadPage(const Coap::Message &aMessage, Page &aPage) const
+{
+    Error error;
+
+    SuccessOrExit(error = Tlv::Find<VersionTlv>(aMessage, aPage.mVersion));
+    SuccessOrExit(error = Tlv::Find<HashTlv>(aMessage, aPage.mHash));
+    SuccessOrExit(error = Tlv::Find<TotalTlv>(aMessage, aPage.mTotal));
+    SuccessOrExit(error = Tlv::Find<OffsetTlv>(aMessage, aPage.mOffset));
+
+    VerifyOrExit(aPage.mTotal <= kMaxEntries, error = kErrorParse);
+
+    SuccessOrExit(error = Tlv::FindTlvValueOffsetRange(aMessage, kGenerationsTlv, aPage.mGensRange));
+    VerifyOrExit(aPage.mGensRange.GetLength() >= kMaxGroupId, error = kErrorParse);
+
+    SuccessOrExit(error = Tlv::FindTlvValueOffsetRange(aMessage, kEntriesTlv, aPage.mEntriesRange));
+    VerifyOrExit(aPage.mEntriesRange.GetLength() % sizeof(Entry) == 0, error = kErrorParse);
+    VerifyOrExit(aPage.mEntriesRange.GetLength() / sizeof(Entry) <= kEntriesPerPage, error = kErrorParse);
+    VerifyOrExit(aPage.mOffset + aPage.mEntriesRange.GetLength() / sizeof(Entry) <= aPage.mTotal, error = kErrorParse);
 
 exit:
     return error;
 }
 
-Error Registry::ReadContent(const Coap::Message &aMessage, Snapshot &aSnapshot) const
+void Registry::StartFetch(bool aFromLeader, uint16_t aRloc16, bool aHasExpected, uint32_t aVersion, uint16_t aHash)
 {
-    Error       error;
-    OffsetRange offsetRange;
-    uint8_t     index = 0;
+    mFetchFromLeader = aFromLeader;
+    mFetchPeerRloc16 = aRloc16;
+    mFetchExpected   = aHasExpected;
+    mFetchVersion    = aVersion;
+    mFetchHash       = aHash;
+    mFetchCount      = 0;
+    mFetchTotal      = 0;
+    mFetchRestarts   = 0;
 
-    for (Entry &entry : aSnapshot.mEntries)
-    {
-        entry.Clear();
-    }
+    // A fetch from the Leader is retried until it succeeds.
+    mFetchNeeded = aFromLeader;
 
-    ClearAllBytes(aSnapshot.mGroupKeyGens);
-
-    SuccessOrExit(error = Tlv::Find<VersionTlv>(aMessage, aSnapshot.mVersion));
-
-    SuccessOrExit(error = Tlv::FindTlvValueOffsetRange(aMessage, kGenerationsTlv, offsetRange));
-    VerifyOrExit(offsetRange.GetLength() >= kMaxGroupId, error = kErrorParse);
-    SuccessOrExit(error = aMessage.Read(offsetRange.GetOffset(), &aSnapshot.mGroupKeyGens[1], kMaxGroupId));
-
-    SuccessOrExit(error = Tlv::FindTlvValueOffsetRange(aMessage, kEntriesTlv, offsetRange));
-    VerifyOrExit(offsetRange.GetLength() % sizeof(Entry) == 0, error = kErrorParse);
-    VerifyOrExit(offsetRange.GetLength() / sizeof(Entry) <= kMaxEntries, error = kErrorNoBufs);
-
-    for (uint16_t offset = offsetRange.GetOffset(); offset < offsetRange.GetEndOffset(); offset += sizeof(Entry))
-    {
-        Entry &entry = aSnapshot.mEntries[index++];
-
-        SuccessOrExit(error = aMessage.Read(offset, entry));
-        VerifyOrExit(entry.GetGroupId() <= kMaxGroupId, error = kErrorParse);
-    }
-
-exit:
-    return error;
+    SendFetch();
 }
 
 void Registry::SendFetch(void)
@@ -739,21 +1131,49 @@ void Registry::SendFetch(void)
     Coap::Message *message = nullptr;
 
     VerifyOrExit(!mFetchInFlight);
-    VerifyOrExit(Get<Mle::Mle>().IsAttached() && !Get<Mle::Mle>().IsLeader());
+
+    if (mFetchFromLeader)
+    {
+        // The Leader's own copy is the Leader's: nothing to fetch.
+        if (Get<Mle::Mle>().IsLeader())
+        {
+            mFetchNeeded = false;
+            ExitNow();
+        }
+
+        // A write in flight finishes first (its response resumes this).
+        VerifyOrExit(mNumChangesInFlight == 0);
+    }
+    else
+    {
+        VerifyOrExit(Get<Mle::Mle>().IsLeader());
+    }
+
+    VerifyOrExit(Get<Mle::Mle>().IsAttached(), error = kErrorInvalidState);
 
     message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriMultiPanRegistryGet);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleFetchResponse, this));
-    message = nullptr;
+    SuccessOrExit(error = Tlv::Append<OffsetTlv>(*message, mFetchCount));
 
+    if (mFetchFromLeader)
+    {
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleFetchResponse, this));
+    }
+    else
+    {
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, mFetchPeerRloc16, HandleFetchResponse,
+                                                                   this));
+    }
+
+    message        = nullptr;
     mFetchInFlight = true;
-    LogInfo("Fetching the registry from the Leader");
+    LogInfo("Fetching the registry from %s (offset %u)", mFetchFromLeader ? "the Leader" : "a router", mFetchCount);
 
 exit:
     FreeMessage(message);
 
-    if (error != kErrorNone)
+    if ((error != kErrorNone) && mFetchFromLeader)
     {
         mTimer.Start(kRetryDelay);
     }
@@ -761,84 +1181,171 @@ exit:
 
 void Registry::HandleFetchResponse(Coap::Msg *aMsg, Error aResult)
 {
-    Error    error = aResult;
-    Snapshot fetched;
-    Change   merge[kMaxEntries];
-    uint8_t  numMerge = 0;
-    uint8_t  oldGens[kMaxGroupId + 1];
+    Error   error = aResult;
+    Page    page;
+    uint8_t numEntries = 0;
 
+    VerifyOrExit(mFetchInFlight, error = kErrorNone);
     mFetchInFlight = false;
 
     SuccessOrExit(error);
     VerifyOrExit(aMsg->GetCode() == Coap::kCodeChanged, error = kErrorFailed);
-    SuccessOrExit(error = ReadContent(aMsg->mMessage, fetched));
+    SuccessOrExit(error = ReadPage(aMsg->mMessage, page));
 
-    if (mMergeAfterFetch)
+    if (page.mOffset == 0)
     {
-        // Our partition changed: offer the new Leader every entry it
-        // lacks (it keeps its own on a conflict).
-        for (const Entry &entry : mEntries)
+        // The first page: the content starts here.
+        VerifyOrExit(!mFetchExpected || ((page.mVersion == mFetchVersion) && (page.mHash == mFetchHash)),
+                     error = kErrorAbort);
+
+        mFetchVersion  = page.mVersion;
+        mFetchHash     = page.mHash;
+        mFetchTotal    = page.mTotal;
+        mFetchCount    = 0;
+        mFetchExpected = false;
+        ClearAllBytes(mFetched);
+    }
+    else if ((page.mVersion != mFetchVersion) || (page.mHash != mFetchHash) || (page.mTotal != mFetchTotal) ||
+             (page.mOffset != mFetchCount))
+    {
+        // The source changed between pages: start over.
+        mFetchCount = 0;
+        VerifyOrExit(mFetchFromLeader && (mFetchRestarts < kMaxFetchRestarts), error = kErrorAbort);
+        mFetchRestarts++;
+        SendFetch();
+        ExitNow();
+    }
+
+    SuccessOrExit(error = aMsg->mMessage.Read(page.mGensRange.GetOffset(), &mFetched.mGroupKeyGens[1], kMaxGroupId));
+
+    numEntries = static_cast<uint8_t>(page.mEntriesRange.GetLength() / sizeof(Entry));
+
+    for (uint8_t i = 0; i < numEntries; i++)
+    {
+        Entry &entry = mFetched.mEntries[mFetchCount];
+
+        SuccessOrExit(error = aMsg->mMessage.Read(
+                          static_cast<uint16_t>(page.mEntriesRange.GetOffset() + i * sizeof(Entry)), entry));
+        VerifyOrExit(IsValidEntry(entry), error = kErrorParse);
+
+        for (uint8_t j = 0; j < mFetchCount; j++)
         {
-            bool known = false;
-
-            if (!entry.IsInUse())
-            {
-                continue;
-            }
-
-            for (const Entry &other : fetched.mEntries)
-            {
-                if (other.IsInUse() && (other.GetEui64() == entry.GetEui64()))
-                {
-                    known = true;
-                    break;
-                }
-            }
-
-            if (!known)
-            {
-                Change &change = merge[numMerge++];
-
-                change.mOp      = entry.IsSolo() ? kOpMergeSolo : kOpMerge;
-                change.mEui64   = entry.GetEui64();
-                change.mGroupId = entry.GetGroupId();
-                change.mValue   = 0;
-            }
+            VerifyOrExit(mFetched.mEntries[j].GetEui64() != entry.GetEui64(), error = kErrorParse);
         }
 
-        memcpy(oldGens, mGroupKeyGens, sizeof(oldGens));
-        mMergeAfterFetch = false;
+        mFetchCount++;
     }
 
-    RestoreSnapshot(fetched);
-    mFetchNeeded = false;
-
-    // Changes of ours the Leader hasn't accepted yet stay applied here.
-    for (uint8_t i = 0; i < mNumPendingChanges; i++)
+    if (mFetchCount < mFetchTotal)
     {
-        IgnoreError(ApplyChange(mPendingChanges[i], /* aAtLeader */ false));
+        // More pages.
+        VerifyOrExit(numEntries > 0, error = kErrorParse);
+        SendFetch();
+        ExitNow();
     }
 
-    HandleContentChanged();
-    LogInfo("Fetched registry version %lu", ToUlong(mVersion));
+    // Complete: check the content is what the source's hash says.
+    VerifyOrExit(ComputeHash(mFetched.mEntries, mFetched.mGroupKeyGens) == mFetchHash, error = kErrorParse);
+    mFetched.mVersion = mFetchVersion;
+    mFetchCount       = 0;
+    mFetchRestarts    = 0;
 
-    if (numMerge > 0)
+    if (mFetchFromLeader)
     {
-        SendMerge(merge, numMerge, oldGens);
+        AdoptFetched();
     }
-
-    if ((mNumPendingChanges > 0) && (mNumChangesInFlight == 0))
+    else if (Get<Mle::Mle>().IsLeader() && IsNewer(mFetched.mVersion, mFetchHash, mVersion, GetHash()))
     {
-        SendWrite();
+        // A router's copy newer than ours (we are the Leader).
+        AdoptFetched();
+    }
+    else if (Get<Mle::Mle>().IsLeader() && MergeNewerGenerations(mFetched.mGroupKeyGens))
+    {
+        // Not newer, but some of its key generations are: take those.
+        LogInfo("Took newer key generations from a router's registry");
+        CommitLeaderChange();
+    }
+    else
+    {
+        LogInfo("Router's registry (version %lu) is not newer than ours", ToUlong(mFetched.mVersion));
     }
 
 exit:
     if (error != kErrorNone)
     {
         LogWarn("Registry fetch failed: %s", ErrorToString(error));
-        mTimer.Start(kRetryDelay);
+        mFetchCount    = 0;
+        mFetchRestarts = 0;
+
+        if (mFetchFromLeader)
+        {
+            mTimer.Start(kRetryDelay);
+        }
+    }
+
+    if (!mFetchInFlight && !mFetchNeeded && (mNumPendingChanges > 0) && (mNumChangesInFlight == 0))
+    {
+        SendWrite();
     }
 }
+
+void Registry::AdoptFetched(void)
+{
+    // Entries and version are the source's. A key generation never goes
+    // back: the newer one of ours and the source's is kept. If ours was
+    // newer for some group, the source is told (a router tells the
+    // Leader with `c/mn`), so every node ends up with the same keys.
+
+    mGensAhead = false;
+
+    for (uint16_t id = 1; id <= kMaxGroupId; id++)
+    {
+        if (IsNewerGeneration(mGroupKeyGens[id], mFetched.mGroupKeyGens[id]))
+        {
+            mGensAhead = true;
+        }
+        else
+        {
+            mGroupKeyGens[id] = mFetched.mGroupKeyGens[id];
+        }
+    }
+
+    memcpy(mEntries, mFetched.mEntries, sizeof(mEntries));
+    mVersion     = mFetched.mVersion;
+    mFetchNeeded = false;
+    SyncLiveGroups();
+
+    if (mFetchFromLeader)
+    {
+        mSyncedValid   = true;
+        mSyncedVersion = mFetchVersion;
+        mSyncedHash    = mFetchHash;
+    }
+    else
+    {
+        // The Leader took a router's copy: its own version is newer than
+        // every copy out there (including that router's, whose hash may
+        // differ by merged key generations), so every router fetches it.
+        mVersion++;
+        mGensAhead = false;
+    }
+
+    ReapplyPendingChanges();
+
+    LogInfo("Adopted registry version %lu (hash 0x%04x)", ToUlong(mVersion), GetHash());
+
+    HandleContentChanged();
+
+    if (Get<Mle::Mle>().IsLeader())
+    {
+        StartSlotTimers();
+        UpdateAnnouncement();
+        UpdateLeaderTimer();
+    }
+}
+
+//---------------------------------------------------------------------------------------------------------------------
+// Writes (commissioner)
 
 void Registry::SendWrite(void)
 {
@@ -847,7 +1354,7 @@ void Registry::SendWrite(void)
     Coap::Message *message = nullptr;
     uint8_t        numChanges;
 
-    VerifyOrExit((mNumPendingChanges > 0) && (mNumChangesInFlight == 0));
+    VerifyOrExit((mNumPendingChanges > 0) && (mNumChangesInFlight == 0) && !mFetchInFlight && !mFetchNeeded);
     VerifyOrExit(Get<Mle::Mle>().IsAttached(), error = kErrorInvalidState);
 
     if (!Get<MeshCoP::Commissioner>().IsActive())
@@ -855,9 +1362,8 @@ void Registry::SendWrite(void)
         // Only the active commissioner may write: drop the changes and
         // resynchronize with the Leader.
         LogWarn("Commissioner not active: dropping %u registry change(s)", mNumPendingChanges);
-        mNumPendingChanges = 0;
-        mFetchNeeded       = true;
-        SendFetch();
+        RemovePendingChanges(mNumPendingChanges);
+        StartFetch(/* aFromLeader */ true, kLeaderRloc16Marker, /* aHasExpected */ false, 0, 0);
         ExitNow();
     }
 
@@ -895,7 +1401,9 @@ void Registry::HandleWriteResponse(Coap::Msg *aMsg, Error aResult)
     uint8_t  numSent = mNumChangesInFlight;
     uint8_t  status;
     uint32_t version;
+    uint16_t hash;
 
+    VerifyOrExit(numSent > 0);
     mNumChangesInFlight = 0;
 
     if ((aResult != kErrorNone) || (aMsg->GetCode() != Coap::kCodeChanged) ||
@@ -910,13 +1418,35 @@ void Registry::HandleWriteResponse(Coap::Msg *aMsg, Error aResult)
     {
     case kStatusAccept:
         // Accepted: the Leader's copy now holds them.
-        memmove(mPendingChanges, &mPendingChanges[numSent], (mNumPendingChanges - numSent) * sizeof(Change));
-        mNumPendingChanges -= numSent;
+        RemovePendingChanges(numSent);
 
-        if (Tlv::Find<VersionTlv>(aMsg->mMessage, version) == kErrorNone)
+        if ((Tlv::Find<VersionTlv>(aMsg->mMessage, version) == kErrorNone) &&
+            (Tlv::Find<HashTlv>(aMsg->mMessage, hash) == kErrorNone))
         {
             mVersion = version;
-            Save();
+
+            if (mNumPendingChanges == 0)
+            {
+                if (hash == GetHash())
+                {
+                    // Our copy is the Leader's.
+                    SyncLiveGroups();
+                    mSyncedValid   = true;
+                    mSyncedVersion = version;
+                    mSyncedHash    = hash;
+                    HandleContentChanged();
+                }
+                else
+                {
+                    // The Leader's copy differs from ours (key generations
+                    // of freed groups, bindings): take it.
+                    StartFetch(/* aFromLeader */ true, kLeaderRloc16Marker, /* aHasExpected */ false, 0, 0);
+                }
+            }
+        }
+        else
+        {
+            StartFetch(/* aFromLeader */ true, kLeaderRloc16Marker, /* aHasExpected */ false, 0, 0);
         }
 
         LogInfo("Registry write accepted (version %lu)", ToUlong(mVersion));
@@ -925,17 +1455,41 @@ void Registry::HandleWriteResponse(Coap::Msg *aMsg, Error aResult)
 
     case kStatusRejectStale:
         // Someone else changed the registry: fetch it, then retry.
-        LogNote("Registry write: stale version, fetching");
-        mFetchNeeded = true;
-        SendFetch();
+        LogNote("Registry write: stale version");
+
+        if (Get<Mle::Mle>().IsLeader())
+        {
+            // Our copy is the Leader's: just write again on its version.
+            SendWrite();
+        }
+        else
+        {
+            StartFetch(/* aFromLeader */ true, kLeaderRloc16Marker, /* aHasExpected */ false, 0, 0);
+        }
+
+        break;
+
+    case kStatusRejectBusy:
+        LogInfo("Registry write: the Leader is synchronizing, retrying");
+        mTimer.Start(kRetryDelay);
         break;
 
     default:
+        // Rejected (not the active commissioner, or a change can't be
+        // applied): drop it and take the Leader's copy back (the local
+        // copy has the rejected changes applied, and is not saved).
         LogWarn("Registry write rejected (status %u): dropping %u change(s)", status, numSent);
-        memmove(mPendingChanges, &mPendingChanges[numSent], (mNumPendingChanges - numSent) * sizeof(Change));
-        mNumPendingChanges -= numSent;
-        mFetchNeeded = true;
-        SendFetch();
+        RemovePendingChanges(numSent);
+
+        if (Get<Mle::Mle>().IsLeader())
+        {
+            SendWrite();
+        }
+        else
+        {
+            StartFetch(/* aFromLeader */ true, kLeaderRloc16Marker, /* aHasExpected */ false, 0, 0);
+        }
+
         break;
     }
 
@@ -943,67 +1497,608 @@ exit:
     return;
 }
 
-void Registry::SendMerge(const Change *aChanges, uint8_t aNumChanges, const uint8_t *aGens)
+//---------------------------------------------------------------------------------------------------------------------
+// Router notification of a newer copy
+
+void Registry::SendNotify(void)
 {
     Error          error   = kErrorNone;
     Coap::Message *message = nullptr;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriMultiPanRegistrySet);
+    VerifyOrExit(!mNotifyInFlight);
+    VerifyOrExit(TimerMilli::GetNow() >= mNotifyAllowedTime);
+
+    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriMultiPanRegistryNotify);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Tlv::AppendTlv(*message, kGenerationsTlv, &aGens[1], kMaxGroupId));
-    SuccessOrExit(error = Tlv::AppendTlv(*message, kChangesTlv, aChanges, aNumChanges * sizeof(Change)));
+    SuccessOrExit(error = Tlv::Append<VersionTlv>(*message, mVersion));
+    SuccessOrExit(error = Tlv::Append<HashTlv>(*message, GetHash()));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleMergeResponse, this));
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleNotifyResponse, this));
     message = nullptr;
 
-    LogInfo("Offering %u registry entr%s to the new Leader", aNumChanges, (aNumChanges == 1) ? "y" : "ies");
+    mNotifyInFlight    = true;
+    mNotifyAllowedTime = TimerMilli::GetNow() + kNotifyInterval;
+    mNotifyTimer.Start(kNotifyInterval);
+    LogInfo("Telling the Leader about registry version %lu (hash 0x%04x)", ToUlong(mVersion), GetHash());
 
 exit:
     FreeMessage(message);
 
     if (error != kErrorNone)
     {
-        LogWarn("Failed to send registry merge: %s", ErrorToString(error));
+        LogWarn("Failed to notify the Leader: %s", ErrorToString(error));
     }
 }
 
-void Registry::HandleMergeResponse(Coap::Msg *aMsg, Error aResult)
+void Registry::HandleNotifyResponse(Coap::Msg *aMsg, Error aResult)
 {
-    // The Leader announces the merged registry; we fetch it then.
     OT_UNUSED_VARIABLE(aMsg);
+    OT_UNUSED_VARIABLE(aResult);
 
-    if (aResult != kErrorNone)
+    // Whether the Leader fetches our copy shows in its next announcement.
+    mNotifyInFlight = false;
+}
+
+void Registry::HandleNotifyTimer(void) { CheckAnnouncement(); }
+
+//---------------------------------------------------------------------------------------------------------------------
+// Attach reports (router side)
+
+void Registry::HandleChildAttached(Mac::PanId aPanId, const Mac::ExtAddress &aExtAddress)
+{
+    uint8_t groupId = Get<KeyManager>().GetGroupIdForPan(aPanId);
+
+    VerifyOrExit(groupId != kUnboundGroupId);
+
+    // Already bound to this group.
+    VerifyOrExit(FindBoundEntry(groupId, aExtAddress) == nullptr);
+
+    if (Get<Mle::Mle>().IsLeader())
     {
-        LogWarn("Registry merge failed: %s", ErrorToString(aResult));
+        ProcessAttachReport(groupId, aExtAddress);
+        ExitNow();
+    }
+
+    for (uint8_t i = 0; i < mNumAttachQueued; i++)
+    {
+        VerifyOrExit((mAttachQueue[i].mPanId != aPanId) || (mAttachQueue[i].mExtAddress != aExtAddress));
+    }
+
+    if (mNumAttachQueued >= kMaxAttachQueue)
+    {
+        LogWarn("Attach report queue full: dropping the report of %s", aExtAddress.ToString().AsCString());
+        ExitNow();
+    }
+
+    mAttachQueue[mNumAttachQueued].mPanId      = aPanId;
+    mAttachQueue[mNumAttachQueued].mExtAddress = aExtAddress;
+    mAttachQueue[mNumAttachQueued].mAttempts   = 0;
+    mNumAttachQueued++;
+
+    SendAttach();
+
+exit:
+    return;
+}
+
+void Registry::SendAttach(void)
+{
+    Error          error   = kErrorNone;
+    Coap::Message *message = nullptr;
+
+    VerifyOrExit((mNumAttachQueued > 0) && !mAttachInFlight);
+    VerifyOrExit(Get<Mle::Mle>().IsAttached() && !Get<Mle::Mle>().IsLeader(), error = kErrorInvalidState);
+
+    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriMultiPanRegistryAttach);
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+    SuccessOrExit(error = Tlv::Append<PanIdTlv>(*message, mAttachQueue[0].mPanId));
+    SuccessOrExit(error = Tlv::Append<ExtAddressTlv>(*message, mAttachQueue[0].mExtAddress));
+
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleAttachResponse, this));
+    message = nullptr;
+
+    mAttachInFlight = true;
+    LogInfo("Reporting child %s (PAN 0x%04x) to the Leader", mAttachQueue[0].mExtAddress.ToString().AsCString(),
+            mAttachQueue[0].mPanId);
+
+exit:
+    FreeMessage(message);
+
+    if (error == kErrorInvalidState)
+    {
+        // Not attached (or became the Leader): the reports wait (or are
+        // dropped when this node is the Leader).
+        if (Get<Mle::Mle>().IsLeader())
+        {
+            while (mNumAttachQueued > 0)
+            {
+                ProcessAttachReport(Get<KeyManager>().GetGroupIdForPan(mAttachQueue[0].mPanId),
+                                    mAttachQueue[0].mExtAddress);
+                FinishAttachAttempt(/* aSuccess */ true);
+            }
+        }
+        else
+        {
+            mAttachTimer.Start(kRetryDelay);
+        }
+    }
+    else if (error != kErrorNone)
+    {
+        FinishAttachAttempt(/* aSuccess */ false);
     }
 }
 
-void Registry::HandleTimer(void)
+void Registry::FinishAttachAttempt(bool aSuccess)
 {
-    if (mFetchNeeded)
+    mAttachInFlight = false;
+
+    VerifyOrExit(mNumAttachQueued > 0);
+
+    if (!aSuccess)
     {
-        SendFetch();
+        mAttachQueue[0].mAttempts++;
+
+        if (mAttachQueue[0].mAttempts < kMaxAttachAttempts)
+        {
+            mAttachTimer.Start(kRetryDelay);
+            ExitNow();
+        }
+
+        LogWarn("Giving up reporting child %s", mAttachQueue[0].mExtAddress.ToString().AsCString());
     }
-    else if (mNumPendingChanges > 0)
+
+    for (uint8_t i = 1; i < mNumAttachQueued; i++)
     {
-        SendWrite();
+        mAttachQueue[i - 1] = mAttachQueue[i];
     }
+
+    mNumAttachQueued--;
+
+    if (mNumAttachQueued > 0)
+    {
+        SendAttach();
+    }
+
+exit:
+    return;
+}
+
+void Registry::HandleAttachResponse(Coap::Msg *aMsg, Error aResult)
+{
+    VerifyOrExit(mAttachInFlight);
+    FinishAttachAttempt((aResult == kErrorNone) && (aMsg->GetCode() == Coap::kCodeChanged));
+
+exit:
+    return;
+}
+
+void Registry::HandleAttachTimer(void)
+{
+    mAttachInFlight = false;
+    SendAttach();
 }
 
 //---------------------------------------------------------------------------------------------------------------------
 // Leader
 
-template <> void Registry::HandleTmf<kUriMultiPanRegistryGet>(Coap::Msg &aMsg)
+void Registry::BecomeLeader(void)
 {
-    Coap::Message *response = nullptr;
+    // This node is the Leader: its copy is authoritative. For a short
+    // time commissioner writes are rejected, so that newer copies held
+    // by routers (reported with `c/mn`) arrive first.
+
+    mFetchInFlight   = false;
+    mFetchNeeded     = false;
+    mFetchCount      = 0;
+    mNotifyInFlight  = false;
+    mSyncedValid     = false;
+    mAttachInFlight  = false;
+    mNumAttachQueued = 0;
+    mNotifyTimer.Stop();
+    mAttachTimer.Stop();
+
+    for (RecentBind &recent : mRecentBinds)
+    {
+        recent.Clear();
+    }
+
+    for (BufferedReport &report : mBufferedReports)
+    {
+        report.Clear();
+    }
+
+    mInSyncWindow  = true;
+    mSyncWindowEnd = TimerMilli::GetNow() + kSyncWindow;
+
+    if (ReleaseFreedGroups())
+    {
+        mVersion++;
+        HandleContentChanged();
+    }
+
+    StartSlotTimers();
+    UpdateLeaderTimer();
+
+    LogInfo("Leader: registry version %lu, accepting writes in %lu s", ToUlong(mVersion),
+            ToUlong(kSyncWindow / Time::kOneSecondInMsec));
+}
+
+void Registry::StepDown(void)
+{
+    mInSyncWindow   = false;
+    mFetchInFlight  = false;
+    mFetchCount     = 0;
+    mSyncedValid    = false;
+    mNotifyInFlight = false;
+    mLeaderTimer.Stop();
+
+    // Allow telling the new Leader about our copy at once.
+    mNotifyAllowedTime = TimerMilli::GetNow();
+
+    for (BufferedReport &report : mBufferedReports)
+    {
+        report.Clear();
+    }
+}
+
+void Registry::CommitLeaderChange(void)
+{
+    // The Leader's copy changed (a write, a binding, a closed slot).
+
+    IgnoreReturnValue(ReleaseFreedGroups());
+    mVersion++;
+    HandleContentChanged();
+    UpdateAnnouncement();
+    UpdateLeaderTimer();
+}
+
+void Registry::StartSlotTimers(void)
+{
+    TimeMilli now = TimerMilli::GetNow();
+
+    for (uint8_t i = 0; i < kMaxEntries; i++)
+    {
+        mSlotOpenTime[i] = now;
+    }
+}
+
+void Registry::UpdateLeaderTimer(void)
+{
+    bool      haveTime = false;
+    TimeMilli earliest(0);
+
+    VerifyOrExit(Get<Mle::Mle>().IsLeader(), mLeaderTimer.Stop());
+
+    if (mInSyncWindow)
+    {
+        earliest = mSyncWindowEnd;
+        haveTime = true;
+    }
+
+    for (uint8_t i = 0; i < kMaxEntries; i++)
+    {
+        if (mEntries[i].IsInUse() && mEntries[i].IsOnboardingSlotOpen())
+        {
+            TimeMilli closeTime = mSlotOpenTime[i] + kSlotLifetime;
+
+            if (!haveTime || (closeTime < earliest))
+            {
+                earliest = closeTime;
+                haveTime = true;
+            }
+        }
+    }
+
+    if (haveTime)
+    {
+        mLeaderTimer.FireAt(earliest);
+    }
+    else
+    {
+        mLeaderTimer.Stop();
+    }
+
+exit:
+    return;
+}
+
+void Registry::HandleLeaderTimer(void)
+{
+    TimeMilli now     = TimerMilli::GetNow();
+    bool      changed = false;
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader());
+
+    if (mInSyncWindow && (now >= mSyncWindowEnd))
+    {
+        mInSyncWindow = false;
+        LogInfo("Leader: accepting registry writes");
+
+        if (MatchBufferedReports())
+        {
+            changed = true;
+        }
+    }
+
+    if (CloseExpiredSlots())
+    {
+        changed = true;
+    }
+
+    if (changed)
+    {
+        CommitLeaderChange();
+    }
+    else
+    {
+        UpdateLeaderTimer();
+    }
+
+exit:
+    return;
+}
+
+bool Registry::CloseExpiredSlots(void)
+{
+    bool      changed = false;
+    TimeMilli now     = TimerMilli::GetNow();
+
+    for (uint8_t i = 0; i < kMaxEntries; i++)
+    {
+        if (mEntries[i].IsInUse() && mEntries[i].IsOnboardingSlotOpen() && (now >= mSlotOpenTime[i] + kSlotLifetime))
+        {
+            mEntries[i].SetSlotOpen(false);
+            changed = true;
+            LogNote("Onboarding slot of %s closed: no device attached",
+                    mEntries[i].GetEui64().ToString().AsCString());
+        }
+    }
+
+    return changed;
+}
+
+void Registry::ProcessAttachReport(uint8_t aGroupId, const Mac::ExtAddress &aExtAddress)
+{
+    // A router reports a child on an end-device PAN. Called at the Leader.
+
+    TimeMilli       now     = TimerMilli::GetNow();
+    bool            changed = false;
+    Entry          *openEntry;
+    BufferedReport *target = nullptr;
+
+    VerifyOrExit(Get<Mle::Mle>().IsLeader());
+    VerifyOrExit((aGroupId != kUnboundGroupId) && (aGroupId <= kMaxGroupId));
+
+    // Already bound.
+    VerifyOrExit(FindBoundEntry(aGroupId, aExtAddress) == nullptr);
+
+    if (!mInSyncWindow && (CountOpenSlots(aGroupId, openEntry) == 0))
+    {
+        RecentBind &recent = mRecentBinds[aGroupId];
+
+        if (recent.mValid && ((now - recent.mTime) < kSlotLifetime) && (recent.mExtAddress != aExtAddress))
+        {
+            // A second device attached on the group after one was bound
+            // in the same onboarding: we can't tell which one was meant.
+            Entry *bound = FindBoundEntry(aGroupId, recent.mExtAddress);
+
+            if (bound != nullptr)
+            {
+                LogWarn("Ambiguous onboarding on group %u: %s attached after %s was bound; cleared the binding of %s, "
+                        "onboard it again",
+                        aGroupId, aExtAddress.ToString().AsCString(), recent.mExtAddress.ToString().AsCString(),
+                        bound->GetEui64().ToString().AsCString());
+                bound->mExtAddress.Clear();
+                changed = true;
+            }
+
+            recent.Clear();
+            ExitNow();
+        }
+    }
+
+    // Remember the report until a slot matches it.
+    for (BufferedReport &report : mBufferedReports)
+    {
+        if ((report.mGroupId != kUnboundGroupId) && ((now - report.mTime) >= kSlotLifetime))
+        {
+            report.Clear();
+        }
+
+        if ((report.mGroupId == aGroupId) && (report.mExtAddress == aExtAddress))
+        {
+            target = &report;
+            break;
+        }
+    }
+
+    if (target == nullptr)
+    {
+        for (BufferedReport &report : mBufferedReports)
+        {
+            if (report.mGroupId == kUnboundGroupId)
+            {
+                target = &report;
+                break;
+            }
+
+            if ((target == nullptr) || ((now - report.mTime) > (now - target->mTime)))
+            {
+                target = &report;
+            }
+        }
+    }
+
+    if (target != nullptr)
+    {
+        target->mGroupId    = aGroupId;
+        target->mExtAddress = aExtAddress;
+        target->mTime       = now;
+    }
+
+    if (!mInSyncWindow && MatchBufferedReports())
+    {
+        changed = true;
+    }
+
+exit:
+    if (changed)
+    {
+        CommitLeaderChange();
+    }
+}
+
+bool Registry::MatchBufferedReports(void)
+{
+    // Binds a buffered attach report to the entry whose onboarding slot
+    // is open on its group, if exactly one report and one slot are
+    // there. Several of either are ambiguous: the slots are closed and
+    // nothing is bound (the devices are evicted as not admitted).
+
+    bool      changed = false;
+    TimeMilli now     = TimerMilli::GetNow();
+
+    for (BufferedReport &report : mBufferedReports)
+    {
+        if ((report.mGroupId != kUnboundGroupId) && ((now - report.mTime) >= kSlotLifetime))
+        {
+            report.Clear();
+        }
+    }
+
+    for (BufferedReport &report : mBufferedReports)
+    {
+        uint8_t groupId    = report.mGroupId;
+        uint8_t numReports = 0;
+        uint8_t numOpen;
+        Entry  *openEntry;
+
+        if (groupId == kUnboundGroupId)
+        {
+            continue;
+        }
+
+        numOpen = CountOpenSlots(groupId, openEntry);
+
+        if (numOpen == 0)
+        {
+            // No slot (yet): the report waits.
+            continue;
+        }
+
+        for (const BufferedReport &other : mBufferedReports)
+        {
+            if (other.mGroupId == groupId)
+            {
+                numReports++;
+            }
+        }
+
+        if ((numOpen == 1) && (numReports == 1))
+        {
+            RecentBind &recent = mRecentBinds[groupId];
+
+            openEntry->mExtAddress = report.mExtAddress;
+            openEntry->SetSlotOpen(false);
+
+            recent.mValid      = true;
+            recent.mExtAddress = report.mExtAddress;
+            recent.mTime       = now;
+
+            LogInfo("%s bound to %s on group %u", report.mExtAddress.ToString().AsCString(),
+                    openEntry->GetEui64().ToString().AsCString(), groupId);
+        }
+        else
+        {
+            LogWarn("Ambiguous onboarding on group %u (%u device(s) attached, %u slot(s) open, first %s): nothing "
+                    "bound, onboard again",
+                    groupId, numReports, numOpen, openEntry->GetEui64().ToString().AsCString());
+
+            for (Entry &entry : mEntries)
+            {
+                if (entry.IsInUse() && (entry.GetOnboardedGroupId() == groupId))
+                {
+                    entry.SetSlotOpen(false);
+                }
+            }
+        }
+
+        changed = true;
+
+        for (BufferedReport &other : mBufferedReports)
+        {
+            if (other.mGroupId == groupId)
+            {
+                other.Clear();
+            }
+        }
+    }
+
+    return changed;
+}
+
+//---------------------------------------------------------------------------------------------------------------------
+// TMF handlers
+
+template <> void Registry::HandleTmf<kUriMultiPanRegistryGet>(Coap::Msg &aMsg)
+{
+    // Any router (not only the Leader) answers, so that the Leader can
+    // fetch a newer copy from a router.
+
+    Coap::Message *response = nullptr;
+    uint16_t       offset   = 0;
+    uint16_t       total    = 0;
+    uint16_t       index    = 0;
+    uint8_t        numEntries;
+    uint8_t        numSent = 0;
+
+    VerifyOrExit(!aMsg.mMessageInfo.IsHostInterface());
+    VerifyOrExit(Get<Mle::Mle>().IsAttached());
+
+    // The offset is optional (the first page without it).
+    IgnoreError(Tlv::Find<OffsetTlv>(aMsg.mMessage, offset));
+
+    for (const Entry &entry : mEntries)
+    {
+        total += entry.IsInUse() ? 1 : 0;
+    }
+
+    offset     = Min(offset, total);
+    numEntries = static_cast<uint8_t>(Min<uint16_t>(static_cast<uint16_t>(total - offset), kEntriesPerPage));
 
     response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage);
     VerifyOrExit(response != nullptr);
 
-    SuccessOrExit(AppendContent(*response));
+    SuccessOrExit(Tlv::Append<VersionTlv>(*response, mVersion));
+    SuccessOrExit(Tlv::Append<HashTlv>(*response, GetHash()));
+    SuccessOrExit(Tlv::Append<TotalTlv>(*response, static_cast<uint8_t>(total)));
+    SuccessOrExit(Tlv::Append<OffsetTlv>(*response, offset));
+    SuccessOrExit(Tlv::AppendTlv(*response, kGenerationsTlv, &mGroupKeyGens[1], kMaxGroupId));
+    SuccessOrExit(Tlv::AppendTlvHeader(*response, kEntriesTlv, static_cast<uint16_t>(numEntries * sizeof(Entry))));
+
+    for (const Entry &entry : mEntries)
+    {
+        if (!entry.IsInUse())
+        {
+            continue;
+        }
+
+        if (index++ < offset)
+        {
+            continue;
+        }
+
+        if (numSent >= numEntries)
+        {
+            break;
+        }
+
+        SuccessOrExit(response->Append(entry));
+        numSent++;
+    }
+
     SuccessOrExit(Get<Tmf::Agent>().SendMessage(*response, aMsg.mMessageInfo));
     response = nullptr;
 
@@ -1013,16 +2108,43 @@ exit:
 
 template <> void Registry::HandleTmf<kUriMultiPanRegistrySet>(Coap::Msg &aMsg)
 {
-    Status         status = kStatusAccept;
-    Coap::Message *response = nullptr;
+    Status         status        = kStatusAccept;
+    Coap::Message *response      = nullptr;
+    bool           canReply      = false;
+    bool           hasOnboarding = false;
     OffsetRange    changesRange;
-    OffsetRange    gensRange;
-    bool           mergeOnly = true;
     uint16_t       numChanges;
+    uint16_t       sessionId;
+    uint16_t       activeSessionId;
+    uint32_t       expectedVersion;
     Snapshot       before;
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader());
     VerifyOrExit(aMsg.IsConfirmable());
+    VerifyOrExit(!aMsg.mMessageInfo.IsHostInterface());
+
+    canReply = true;
+
+    // Right after becoming Leader, newer copies held by routers must
+    // arrive first.
+    if (mInSyncWindow || mFetchInFlight)
+    {
+        ExitNow(status = kStatusRejectBusy);
+    }
+
+    // Only the active commissioner may write, and only on top of the
+    // current version.
+    if ((Tlv::Find<MeshCoP::CommissionerSessionIdTlv>(aMsg.mMessage, sessionId) != kErrorNone) ||
+        (Get<NetworkData::Leader>().FindCommissioningSessionId(activeSessionId) != kErrorNone) ||
+        (sessionId != activeSessionId))
+    {
+        ExitNow(status = kStatusRejectSession);
+    }
+
+    if ((Tlv::Find<VersionTlv>(aMsg.mMessage, expectedVersion) != kErrorNone) || (expectedVersion != mVersion))
+    {
+        ExitNow(status = kStatusRejectStale);
+    }
 
     if ((Tlv::FindTlvValueOffsetRange(aMsg.mMessage, kChangesTlv, changesRange) != kErrorNone) ||
         (changesRange.GetLength() % sizeof(Change) != 0))
@@ -1030,35 +2152,11 @@ template <> void Registry::HandleTmf<kUriMultiPanRegistrySet>(Coap::Msg &aMsg)
         ExitNow(status = kStatusRejectInvalid);
     }
 
-    numChanges = changesRange.GetLength() / sizeof(Change);
+    numChanges = static_cast<uint16_t>(changesRange.GetLength() / sizeof(Change));
 
-    for (uint16_t i = 0; i < numChanges; i++)
+    if ((numChanges == 0) || (numChanges > kMaxPendingChanges))
     {
-        Change change;
-
-        IgnoreError(aMsg.mMessage.Read(changesRange.GetOffset() + i * sizeof(Change), change));
-        mergeOnly = mergeOnly && ((change.mOp == kOpMerge) || (change.mOp == kOpMergeSolo));
-    }
-
-    if (!mergeOnly)
-    {
-        // A write: only from the active commissioner, and only on top
-        // of the current version.
-        uint16_t sessionId;
-        uint16_t activeSessionId;
-        uint32_t expectedVersion;
-
-        if ((Tlv::Find<MeshCoP::CommissionerSessionIdTlv>(aMsg.mMessage, sessionId) != kErrorNone) ||
-            (Get<NetworkData::Leader>().FindCommissioningSessionId(activeSessionId) != kErrorNone) ||
-            (sessionId != activeSessionId))
-        {
-            ExitNow(status = kStatusRejectSession);
-        }
-
-        if ((Tlv::Find<VersionTlv>(aMsg.mMessage, expectedVersion) != kErrorNone) || (expectedVersion != mVersion))
-        {
-            ExitNow(status = kStatusRejectStale);
-        }
+        ExitNow(status = kStatusRejectInvalid);
     }
 
     TakeSnapshot(before);
@@ -1067,64 +2165,53 @@ template <> void Registry::HandleTmf<kUriMultiPanRegistrySet>(Coap::Msg &aMsg)
     {
         Change change;
 
-        IgnoreError(aMsg.mMessage.Read(changesRange.GetOffset() + i * sizeof(Change), change));
-
-        if (ApplyChange(change, /* aAtLeader */ true) != kErrorNone)
+        if ((aMsg.mMessage.Read(static_cast<uint16_t>(changesRange.GetOffset() + i * sizeof(Change)), change) !=
+             kErrorNone) ||
+            (ApplyChange(change, /* aAtLeader */ true) != kErrorNone))
         {
             RestoreSnapshot(before);
+            LogWarn("Registry write rejected: change %u can't be applied", i);
             ExitNow(status = kStatusRejectInvalid);
         }
     }
 
-    if (mergeOnly && (Tlv::FindTlvValueOffsetRange(aMsg.mMessage, kGenerationsTlv, gensRange) == kErrorNone) &&
-        (gensRange.GetLength() >= kMaxGroupId))
+    // The onboarding slots start now.
+    for (uint16_t i = 0; i < numChanges; i++)
     {
-        // Key generations of the merged partition: a Group ID the
-        // Leader didn't use takes the merged one (its devices hold that
-        // key if they were merged in, else the newer one is kept). A
-        // Group ID the Leader uses keeps the Leader's.
-        uint8_t mergedGens[kMaxGroupId + 1];
+        Change change;
 
-        mergedGens[0] = 0;
-        IgnoreError(aMsg.mMessage.Read(gensRange.GetOffset(), &mergedGens[1], kMaxGroupId));
+        IgnoreError(aMsg.mMessage.Read(static_cast<uint16_t>(changesRange.GetOffset() + i * sizeof(Change)), change));
 
-        for (uint8_t groupId = 1; groupId <= kMaxGroupId; groupId++)
+        if (change.mOp == kOpOnboarding)
         {
-            bool usedBefore = false;
+            Entry *entry = FindEntryForUpdate(change.mEui64);
 
-            for (const Entry &entry : before.mEntries)
-            {
-                if (entry.GetGroupId() == groupId)
-                {
-                    usedBefore = true;
-                    break;
-                }
-            }
+            hasOnboarding = true;
 
-            if (usedBefore)
+            if (entry != nullptr)
             {
-                continue;
-            }
-
-            if (IsGroupInUse(groupId) || IsNewerGeneration(mergedGens[groupId], mGroupKeyGens[groupId]))
-            {
-                mGroupKeyGens[groupId] = mergedGens[groupId];
+                mSlotOpenTime[entry - mEntries] = TimerMilli::GetNow();
             }
         }
     }
 
-    mVersion++;
-    HandleContentChanged();
-    UpdateAnnouncement();
-    LogInfo("Registry version %lu (%u change(s)%s)", ToUlong(mVersion), numChanges, mergeOnly ? ", merge" : "");
+    if (hasOnboarding)
+    {
+        // Devices that attached before their slot was opened.
+        IgnoreReturnValue(MatchBufferedReports());
+    }
+
+    CommitLeaderChange();
+    LogInfo("Registry version %lu (%u change(s))", ToUlong(mVersion), numChanges);
 
 exit:
-    if (Get<Mle::Mle>().IsLeader() && aMsg.IsConfirmable())
+    if (canReply)
     {
         response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage);
 
         if ((response != nullptr) && (Tlv::Append<StatusTlv>(*response, status) == kErrorNone) &&
             (Tlv::Append<VersionTlv>(*response, mVersion) == kErrorNone) &&
+            (Tlv::Append<HashTlv>(*response, GetHash()) == kErrorNone) &&
             (Get<Tmf::Agent>().SendMessage(*response, aMsg.mMessageInfo) == kErrorNone))
         {
             response = nullptr;
@@ -1132,6 +2219,66 @@ exit:
 
         FreeMessage(response);
     }
+}
+
+template <> void Registry::HandleTmf<kUriMultiPanRegistryAttach>(Coap::Msg &aMsg)
+{
+    uint16_t        rloc16;
+    Mac::PanId      panId;
+    Mac::ExtAddress extAddress;
+
+    VerifyOrExit(Get<Mle::Mle>().IsLeader());
+    VerifyOrExit(GetSenderRloc16(aMsg, rloc16) && Mle::IsRouterRloc16(rloc16));
+
+    SuccessOrExit(Tlv::Find<PanIdTlv>(aMsg.mMessage, panId));
+    SuccessOrExit(Tlv::Find<ExtAddressTlv>(aMsg.mMessage, extAddress));
+
+    ProcessAttachReport(Get<KeyManager>().GetGroupIdForPan(panId), extAddress);
+
+    if (aMsg.IsConfirmable())
+    {
+        IgnoreError(Get<Tmf::Agent>().SendAckResponse(aMsg));
+    }
+
+exit:
+    return;
+}
+
+template <> void Registry::HandleTmf<kUriMultiPanRegistryNotify>(Coap::Msg &aMsg)
+{
+    // A router tells us its copy is newer than ours: fetch it from
+    // that router (and only a router), and adopt it if it still is.
+
+    uint16_t rloc16;
+    uint32_t version;
+    uint16_t hash;
+
+    VerifyOrExit(Get<Mle::Mle>().IsLeader());
+    VerifyOrExit(GetSenderRloc16(aMsg, rloc16) && Mle::IsRouterRloc16(rloc16));
+    VerifyOrExit(rloc16 != Get<Mle::Mle>().GetRloc16());
+
+    SuccessOrExit(Tlv::Find<VersionTlv>(aMsg.mMessage, version));
+    SuccessOrExit(Tlv::Find<HashTlv>(aMsg.mMessage, hash));
+
+    if (aMsg.IsConfirmable())
+    {
+        IgnoreError(Get<Tmf::Agent>().SendAckResponse(aMsg));
+    }
+
+    VerifyOrExit(!mFetchInFlight);
+    VerifyOrExit(mNumChangesInFlight == 0);
+
+    // A router also notifies when only its key generations are newer
+    // (same content otherwise): fetch whenever the copy differs. Routers
+    // rate-limit their notifications.
+    VerifyOrExit((version != mVersion) || (hash != GetHash()));
+
+    LogInfo("Router 0x%04x has a different registry (version %lu, hash 0x%04x): fetching", rloc16, ToUlong(version),
+            hash);
+    StartFetch(/* aFromLeader */ false, rloc16, /* aHasExpected */ true, version, hash);
+
+exit:
+    return;
 }
 
 } // namespace MultiPan

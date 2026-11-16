@@ -92,10 +92,29 @@
 /**
  * @def OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY
  *
- * The (vendor-range) settings key under which the group registry is saved.
+ * The (vendor-range) settings key under which the group registry header (format, version, key generations) is saved.
  */
 #ifndef OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY
-#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY 0x8c01
+#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_SETTINGS_KEY 0x8c02
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_ENTRIES_SETTINGS_KEY
+ *
+ * The (vendor-range) settings key under which the group registry entries are saved (one record per entry).
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_ENTRIES_SETTINGS_KEY
+#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_ENTRIES_SETTINGS_KEY 0x8c03
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_LEGACY_SETTINGS_KEY
+ *
+ * The (vendor-range) settings key of the earlier single-record registry format, read once to migrate it and then
+ * deleted.
+ */
+#ifndef OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_LEGACY_SETTINGS_KEY
+#define OPENTHREAD_CONFIG_MULTI_PAN_REGISTRY_LEGACY_SETTINGS_KEY 0x8c01
 #endif
 
 /**
