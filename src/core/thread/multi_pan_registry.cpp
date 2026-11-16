@@ -2159,19 +2159,26 @@ template <> void Registry::HandleTmf<kUriMultiPanRegistrySet>(Coap::Msg &aMsg)
         ExitNow(status = kStatusRejectInvalid);
     }
 
-    TakeSnapshot(before);
-
-    for (uint16_t i = 0; i < numChanges; i++)
+    // The commissioner on the Leader itself applied its changes to this
+    // very copy already (`SubmitChange()`): applying them again would
+    // undo what happened since (an onboarding slot reopened, a binding
+    // made meanwhile cleared).
+    if (!Get<ThreadNetif>().HasUnicastAddress(aMsg.mMessageInfo.GetPeerAddr()))
     {
-        Change change;
+        TakeSnapshot(before);
 
-        if ((aMsg.mMessage.Read(static_cast<uint16_t>(changesRange.GetOffset() + i * sizeof(Change)), change) !=
-             kErrorNone) ||
-            (ApplyChange(change, /* aAtLeader */ true) != kErrorNone))
+        for (uint16_t i = 0; i < numChanges; i++)
         {
-            RestoreSnapshot(before);
-            LogWarn("Registry write rejected: change %u can't be applied", i);
-            ExitNow(status = kStatusRejectInvalid);
+            Change change;
+
+            if ((aMsg.mMessage.Read(static_cast<uint16_t>(changesRange.GetOffset() + i * sizeof(Change)), change) !=
+                 kErrorNone) ||
+                (ApplyChange(change, /* aAtLeader */ true) != kErrorNone))
+            {
+                RestoreSnapshot(before);
+                LogWarn("Registry write rejected: change %u can't be applied", i);
+                ExitNow(status = kStatusRejectInvalid);
+            }
         }
     }
 
