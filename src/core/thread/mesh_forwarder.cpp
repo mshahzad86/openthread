@@ -1728,12 +1728,12 @@ Error MeshForwarder::FilterMultiPanDatagram(const Message &aMessage, const Mac::
 
         case Ip6::kProtoUdp:
         {
-            Ip6::Udp::Header udpHeader;
+            Ip6::UdpHeader udpHeader;
 
             VerifyOrExit(aMessage.Read(offset, udpHeader) == kErrorNone, error = kErrorDrop);
             VerifyOrExit(!IsMultiPanPortBlocked(udpHeader.GetDestinationPort()), error = kErrorDrop);
             VerifyOrExit(udpHeader.GetDestinationPort() == Tmf::kUdpPort);
-            offset += sizeof(Ip6::Udp::Header);
+            offset += sizeof(Ip6::UdpHeader);
 
             coapLength = aMessage.ReadBytes(offset, coap, sizeof(coap));
             ExitNow(error = ApplyTmfVerdict(ip6Header.GetSource(), coap, coapLength,
@@ -1809,7 +1809,7 @@ Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo, const Mac::A
     {
     case Ip6::kProtoUdp:
     {
-        Ip6::Udp::Header udpHeader;
+        Ip6::UdpHeader udpHeader;
 
         if (nextHeaderCompressed)
         {
@@ -1820,7 +1820,7 @@ Error MeshForwarder::FilterMultiPanMeshFrame(const RxInfo &aRxInfo, const Mac::A
             VerifyOrExit(frameData.Read(udpHeader) == kErrorNone, error = kErrorDrop);
         }
 
-        coveredLength += static_cast<uint16_t>(sizeof(Ip6::Udp::Header) + frameData.GetLength());
+        coveredLength += static_cast<uint16_t>(sizeof(Ip6::UdpHeader) + frameData.GetLength());
 
         VerifyOrExit(!IsMultiPanPortBlocked(udpHeader.GetDestinationPort()), error = kErrorDrop);
 

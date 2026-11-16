@@ -3159,7 +3159,7 @@ const Child *Mle::FindMultiPanChild(const Ip6::Address &aDestination) const
 
     VerifyOrExit(!aDestination.IsMulticast());
     extAddress.SetFromIid(aDestination.GetIid());
-    child = mChildTable.FindChild(extAddress, Child::kInStateAnyExceptInvalid);
+    child = AsNonConst(mChildTable).FindChild(extAddress, Child::kInStateAnyExceptInvalid);
 
 exit:
     return child;
