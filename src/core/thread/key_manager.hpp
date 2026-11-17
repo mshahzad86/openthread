@@ -566,9 +566,18 @@ public:
     /**
      * Sets the Multi-PAN PAN Key list.
      *
+     * The PAN Keys are not part of the Operational Dataset, so the list is also saved in non-volatile settings.
+     *
      * @param[in] aPanKeys  The PAN Key list.
      */
     void SetPanKeys(const otPanKeyList &aPanKeys);
+
+    /**
+     * Restores the Multi-PAN PAN Key list from non-volatile settings (if saved) without saving it again.
+     *
+     * MUST be called after the Active Dataset is restored (it rebuilds the PAN ID assignment pool).
+     */
+    void RestorePanKeys(void);
 
     /**
      * Gets the number of PAN IDs in the Multi-PAN PAN ID list.
@@ -728,6 +737,8 @@ private:
     void    ComputeKeys(const NetworkKey &aNetworkKey, uint32_t aKeySequence, HashKeys &aHashKeys) const;
     uint8_t GetNumKeyedPans(void) const;
     int16_t FindKeyedPanIndex(Mac::PanId aPanId) const;
+    void    HandlePanKeysChanged(void);
+    void    SavePanKeys(void) const;
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE

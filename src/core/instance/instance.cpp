@@ -470,6 +470,12 @@ void Instance::AfterInit(void)
     Get<Settings>().Init();
     Get<Mle::Mle>().Restore();
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // The PAN Keys are not in the Dataset: restore them after it, so
+    // the PAN ID pool is rebuilt with every PAN before `thread start`.
+    Get<KeyManager>().RestorePanKeys();
+#endif
+
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
     Get<Trel::Link>().AfterInit();
 #endif
