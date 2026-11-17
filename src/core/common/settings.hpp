@@ -119,9 +119,17 @@ public:
         kKeyBrOnLinkPrefixes  = OT_SETTINGS_KEY_BR_ON_LINK_PREFIXES,
         kKeyBorderAgentId     = OT_SETTINGS_KEY_BORDER_AGENT_ID,
         kKeyTcatCommrCert     = OT_SETTINGS_KEY_TCAT_COMMR_CERT,
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        kKeyMultiPanState = OT_SETTINGS_KEY_MULTIPAN_STATE,
+        kKeyMultiPanKeys  = OT_SETTINGS_KEY_MULTIPAN_KEYS,
+#endif
     };
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    static constexpr Key kLastKey = kKeyMultiPanKeys; ///< The last (numerically) enumerator value in `Key`.
+#else
     static constexpr Key kLastKey = kKeyTcatCommrCert; ///< The last (numerically) enumerator value in `Key`.
+#endif
 
     static_assert(static_cast<uint16_t>(kLastKey) < static_cast<uint16_t>(OT_SETTINGS_KEY_VENDOR_RESERVED_MIN),
                   "Core settings keys overlap with vendor reserved keys");
@@ -458,6 +466,24 @@ public:
          */
         void SetVersion(uint16_t aVersion) { mVersion = LittleEndian::HostSwap16(aVersion); }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        /**
+         * Returns the PAN ID the child is attached on (Multi-PAN).
+         *
+         * A record saved before this field was added reads back as zero (PAN not known).
+         *
+         * @returns The PAN ID, or zero if not known.
+         */
+        uint16_t GetPanId(void) const { return LittleEndian::HostSwap16(mPanId); }
+
+        /**
+         * Sets the PAN ID the child is attached on (Multi-PAN).
+         *
+         * @param[in] aPanId  The PAN ID.
+         */
+        void SetPanId(uint16_t aPanId) { mPanId = LittleEndian::HostSwap16(aPanId); }
+#endif
+
     private:
         void Log(Action aAction) const;
 
@@ -466,6 +492,9 @@ public:
         uint16_t        mRloc16;     ///< RLOC16
         uint8_t         mMode;       ///< The MLE device mode
         uint16_t        mVersion;    ///< Version
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        uint16_t mPanId; ///< PAN ID the child is attached on (must stay the last member)
+#endif
     } OT_TOOL_PACKED_END;
 #endif // OPENTHREAD_FTD
 

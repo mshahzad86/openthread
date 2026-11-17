@@ -1681,6 +1681,13 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
         if (child.GetPanId() == 0)
         {
             child.SetPanId(aMessage.GetPanId());
+
+            // Save the learned PAN, so it is known right away after
+            // the next restart.
+            if (child.IsStateValidOrRestoring())
+            {
+                IgnoreError(mChildTable.StoreChild(child));
+            }
         }
     }
 #endif

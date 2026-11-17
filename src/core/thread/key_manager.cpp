@@ -509,6 +509,65 @@ void KeyManager::SetPanKeys(const otPanKeyList &aPanKeys)
         memcpy(mPanKeys[i].m8, aPanKeys.mPanKeys[i].m8, NetworkKey::kSize);
     }
 
+    HandlePanKeysChanged();
+    SavePanKeys();
+}
+
+void KeyManager::SavePanKeys(void) const
+{
+    // Settings blob `MultiPanKeys`: u8 count, then `count` keys of
+    // 16 bytes. Key `i` pairs with entry `i` of the dataset PAN ID
+    // list (same as `SetPanKeys()`).
+
+    uint8_t blob[sizeof(uint8_t) + kMaxPans * NetworkKey::kSize];
+    Error   error;
+
+    blob[0] = mPanKeyCount;
+
+    for (uint8_t i = 0; i < mPanKeyCount; i++)
+    {
+        memcpy(&blob[sizeof(uint8_t) + i * NetworkKey::kSize], mPanKeys[i].m8, NetworkKey::kSize);
+    }
+
+    error = Get<SettingsDriver>().Set(SettingsBase::kKeyMultiPanKeys, blob,
+                                      static_cast<uint16_t>(sizeof(uint8_t) + mPanKeyCount * NetworkKey::kSize));
+
+    ClearAllBytes(blob);
+
+    LogWarnOnError(error, "save Multi-PAN PAN keys");
+    LogInfo("Saved %u Multi-PAN PAN keys", mPanKeyCount);
+}
+
+void KeyManager::RestorePanKeys(void)
+{
+    uint8_t  blob[sizeof(uint8_t) + kMaxPans * NetworkKey::kSize];
+    uint16_t length = sizeof(blob);
+    uint8_t  count;
+
+    SuccessOrExit(Get<SettingsDriver>().Get(SettingsBase::kKeyMultiPanKeys, blob, &length));
+    VerifyOrExit(length >= sizeof(uint8_t));
+
+    // Accept a shorter value: keep only the keys that are fully present.
+    count = Min<uint8_t>(blob[0], kMaxPans);
+    count = Min<uint8_t>(count, static_cast<uint8_t>((length - sizeof(uint8_t)) / NetworkKey::kSize));
+
+    mPanKeyCount = count;
+
+    for (uint8_t i = 0; i < mPanKeyCount; i++)
+    {
+        memcpy(mPanKeys[i].m8, &blob[sizeof(uint8_t) + i * NetworkKey::kSize], NetworkKey::kSize);
+    }
+
+    LogInfo("Restored %u Multi-PAN PAN keys", mPanKeyCount);
+
+    HandlePanKeysChanged();
+
+exit:
+    ClearAllBytes(blob);
+}
+
+void KeyManager::HandlePanKeysChanged(void)
+{
     CheckForKeyRotation();
     UpdatePanKeyMaterial();
 

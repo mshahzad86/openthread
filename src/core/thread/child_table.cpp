@@ -241,6 +241,11 @@ void ChildTable::Restore(void)
         child->GenerateChallenge();
         child->SetLastHeard(TimerMilli::GetNow());
         child->SetVersion(childInfo.GetVersion());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Zero for a record saved without a PAN: it is then learned
+        // from the first message the child sends.
+        child->SetPanId(childInfo.GetPanId());
+#endif
         Get<IndirectSender>().SetChildUseShortAddress(*child, true);
         Get<NeighborTable>().Signal(NeighborTable::kChildAdded, *child);
         numChildren++;
@@ -284,6 +289,9 @@ Error ChildTable::StoreChild(const Child &aChild)
     childInfo.SetRloc16(aChild.GetRloc16());
     childInfo.SetMode(aChild.GetDeviceMode().Get());
     childInfo.SetVersion(aChild.GetVersion());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    childInfo.SetPanId(aChild.GetPanId());
+#endif
 
     return Get<Settings>().AddChildInfo(childInfo);
 }

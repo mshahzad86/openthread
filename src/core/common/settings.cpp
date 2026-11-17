@@ -135,7 +135,7 @@ const char *SettingsBase::ActionToString(Action aAction)
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_WARN)
 const char *SettingsBase::KeyToString(Key aKey)
 {
-#define KeyMapList(_)                             \
+#define CoreKeyMapList(_)                         \
     _(0, "")                                      \
     _(kKeyActiveDataset, "ActiveDataset")         \
     _(kKeyPendingDataset, "PendingDataset")       \
@@ -156,9 +156,17 @@ const char *SettingsBase::KeyToString(Key aKey)
     _(kKeyBorderAgentId, "BorderAgentId")         \
     _(kKeyTcatCommrCert, "TcatCommrCert")
 
-    DefineEnumStringArray(KeyMapList);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+#define KeyMapList(_) CoreKeyMapList(_) _(kKeyMultiPanState, "MultiPanState") _(kKeyMultiPanKeys, "MultiPanKeys")
+
+    static_assert(kLastKey == kKeyMultiPanKeys, "kLastKey is not valid");
+#else
+#define KeyMapList(_) CoreKeyMapList(_)
 
     static_assert(kLastKey == kKeyTcatCommrCert, "kLastKey is not valid");
+#endif
+
+    DefineEnumStringArray(KeyMapList);
 
     OT_ASSERT(aKey <= kLastKey);
 
@@ -176,6 +184,9 @@ const uint16_t Settings::kSensitiveKeys[] = {
     SettingsBase::kKeyActiveDataset,
     SettingsBase::kKeyPendingDataset,
     SettingsBase::kKeySrpEcdsaKey,
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    SettingsBase::kKeyMultiPanKeys,
+#endif
 };
 
 void Settings::Init(void) { Get<SettingsDriver>().Init(kSensitiveKeys, GetArrayLength(kSensitiveKeys)); }
