@@ -471,8 +471,15 @@ void Instance::AfterInit(void)
     Get<Mle::Mle>().Restore();
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // The PAN Keys are not in the Dataset: restore them after it, so
-    // the PAN ID pool is rebuilt with every PAN before `thread start`.
+    // The group registry, the group-to-PAN bindings and the PAN Keys
+    // are not in the Dataset: restore them after it. The bindings are
+    // loaded first, so the pool rebuilt by `RestorePanKeys()` gets
+    // them, and all of it is in place before `thread start`.
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+    Get<MeshCoP::Commissioner>().RestoreMultiPanState();
+#else
+    Get<KeyManager>().RestoreGroupBindings();
+#endif
     Get<KeyManager>().RestorePanKeys();
 #endif
 

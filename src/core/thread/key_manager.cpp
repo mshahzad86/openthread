@@ -188,6 +188,8 @@ KeyManager::KeyManager(Instance &aInstance)
     ClearAllBytes(mPanIds);
     ClearAllBytes(mPanKeys);
     ClearAllBytes(mPanIdPool);
+    ClearAllBytes(mGroupBindings);
+    mGroupBindingCount = 0;
 #endif
 
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
@@ -663,6 +665,10 @@ void KeyManager::BuildPanIdPool(void)
 
     LogMultiPan("PanIdPool built: %u entries (%u joiner PANs + router PAN 0x%04x last)", mPanIdPoolSize,
                 mPanIdPoolSize - 1, mPanIdPool[mPanIdPoolSize - 1].mPanId);
+
+    // The rebuild above untagged every entry. Re-apply the group
+    // bindings, so a dataset apply or a PAN key change keeps them.
+    ApplyGroupBindings();
 }
 
 const PanIdAssignment *KeyManager::FindGroupBinding(uint8_t aGroupId) const
@@ -684,7 +690,115 @@ Error KeyManager::BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId)
         }
     }
 
+    if (AddGroupBinding(aPanId, aGroupId) != kErrorNone)
+    {
+        LogWarn("Group binding list full, group %u -> PAN 0x%04x not kept across pool rebuilds", aGroupId, aPanId);
+    }
+
     return error;
+}
+
+Error KeyManager::AddGroupBinding(uint16_t aPanId, uint8_t aGroupId)
+{
+    Error   error = kErrorNone;
+    uint8_t index;
+
+    for (index = 0; index < mGroupBindingCount; index++)
+    {
+        if (mGroupBindings[index].mPanId == aPanId)
+        {
+            break;
+        }
+    }
+
+    if (aGroupId == kUnboundGroupId)
+    {
+        // Remove the binding of `aPanId` (if any), keeping the list packed.
+        VerifyOrExit(index < mGroupBindingCount);
+        mGroupBindingCount--;
+        mGroupBindings[index] = mGroupBindings[mGroupBindingCount];
+        ExitNow();
+    }
+
+    if (index == mGroupBindingCount)
+    {
+        VerifyOrExit(mGroupBindingCount < kMaxGroupBindings, error = kErrorNoBufs);
+        mGroupBindingCount++;
+    }
+
+    mGroupBindings[index].mPanId   = aPanId;
+    mGroupBindings[index].mGroupId = aGroupId;
+
+exit:
+    return error;
+}
+
+void KeyManager::ApplyGroupBindings(void)
+{
+    for (uint8_t i = 0; i < mGroupBindingCount; i++)
+    {
+        const GroupBinding &binding = mGroupBindings[i];
+        bool                applied = false;
+
+        for (uint8_t j = 0; j < mPanIdPoolSize; j++)
+        {
+            if (mPanIdPool[j].mPanId == binding.mPanId)
+            {
+                mPanIdPool[j].mGroupId = binding.mGroupId;
+                applied                = true;
+                break;
+            }
+        }
+
+        // A binding whose PAN is not in the pool (yet) is kept in the
+        // list, so it applies again once the PAN is back.
+        LogMultiPan("Group binding: group %u -> PAN 0x%04x%s", binding.mGroupId, binding.mPanId,
+                    applied ? "" : " (PAN not in pool, kept)");
+    }
+}
+
+void KeyManager::RestoreGroupBindings(void)
+{
+    // Settings blob `MultiPanState`: u8 version, u8 nBindings,
+    // nBindings x {u8 groupId; u16 panId (LE)}, u8 nMembers, ...
+    // Only the bindings are read here. A shorter value is accepted,
+    // the missing tail is treated as empty.
+
+    static constexpr uint16_t kBindingSize = sizeof(uint8_t) + sizeof(uint16_t);
+
+    uint8_t  blob[2 * sizeof(uint8_t) + kMaxGroupBindings * kBindingSize];
+    uint16_t length = sizeof(blob);
+    uint8_t  count;
+
+    SuccessOrExit(Get<SettingsDriver>().Get(SettingsBase::kKeyMultiPanState, blob, &length));
+    length = Min<uint16_t>(length, sizeof(blob));
+    VerifyOrExit(length >= sizeof(uint8_t));
+
+    if (blob[0] != kMultiPanStateVersion)
+    {
+        LogWarn("Ignoring Multi-PAN state with unknown version %u", blob[0]);
+        ExitNow();
+    }
+
+    count = (length >= 2 * sizeof(uint8_t)) ? blob[1] : 0;
+    count = Min<uint8_t>(count, kMaxGroupBindings);
+    count = Min<uint8_t>(count, static_cast<uint8_t>((length - Min<uint16_t>(length, 2)) / kBindingSize));
+
+    ClearGroupBindings();
+
+    for (uint8_t i = 0; i < count; i++)
+    {
+        const uint8_t *entry = &blob[2 * sizeof(uint8_t) + i * kBindingSize];
+
+        IgnoreError(AddGroupBinding(LittleEndian::ReadUint16(&entry[1]), entry[0]));
+    }
+
+    LogInfo("Restored %u Multi-PAN group bindings", mGroupBindingCount);
+
+    ApplyGroupBindings();
+
+exit:
+    return;
 }
 
 #if OPENTHREAD_FTD

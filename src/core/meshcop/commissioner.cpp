@@ -554,6 +554,7 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
 
             IgnoreError(keyMgr.BindPanIdToGroup(fresh->mPanId, groupId));
             newPanId = fresh->mPanId;
+            SaveMultiPanState();
         }
     }
     else
@@ -786,6 +787,8 @@ Error Commissioner::AddGroupMember(const Mac::ExtAddress &aEui64, uint8_t aGroup
     entry->mEui64   = aEui64;
     entry->mGroupId = aGroupId;
 
+    SaveMultiPanState();
+
 exit:
     return error;
 }
@@ -809,6 +812,8 @@ Error Commissioner::RemoveGroupMember(const Mac::ExtAddress &aEui64)
     {
         IgnoreError(ResolveJoinerPanId(*joiner, aEui64));
     }
+
+    SaveMultiPanState();
 
 exit:
     return error;
@@ -845,6 +850,8 @@ Error Commissioner::RekeyGroup(uint8_t aGroupId)
             ForceDetachIfAttached(joiner);
         }
     }
+
+    SaveMultiPanState();
 
 exit:
     return error;
@@ -893,8 +900,114 @@ Error Commissioner::DeleteGroup(uint8_t aGroupId)
         }
     }
 
+    SaveMultiPanState();
+
 exit:
     return error;
+}
+
+void Commissioner::SaveMultiPanState(void) const
+{
+    const KeyManager &keyMgr = Get<KeyManager>();
+    uint8_t           blob[kMaxStateSize];
+    uint16_t          length = 0;
+    uint8_t           numMembers;
+    uint16_t          numMembersOffset;
+    Error             error;
+
+    blob[length++] = KeyManager::kMultiPanStateVersion;
+    blob[length++] = keyMgr.GetGroupBindingCount();
+
+    for (uint8_t i = 0; i < keyMgr.GetGroupBindingCount(); i++)
+    {
+        const KeyManager::GroupBinding &binding = keyMgr.GetGroupBindingAt(i);
+
+        blob[length++] = binding.mGroupId;
+        LittleEndian::WriteUint16(binding.mPanId, &blob[length]);
+        length += sizeof(uint16_t);
+    }
+
+    numMembers       = 0;
+    numMembersOffset = length++;
+
+    for (const GroupMembership &entry : mGroupRegistry)
+    {
+        if (entry.mGroupId == kUnboundGroupId)
+        {
+            continue;
+        }
+
+        memcpy(&blob[length], entry.mEui64.m8, sizeof(Mac::ExtAddress));
+        length += sizeof(Mac::ExtAddress);
+        blob[length++] = entry.mGroupId;
+        numMembers++;
+    }
+
+    blob[numMembersOffset] = numMembers;
+
+    error = Get<SettingsDriver>().Set(SettingsBase::kKeyMultiPanState, blob, length);
+
+    LogWarnOnError(error, "save Multi-PAN state");
+    LogInfo("Saved Multi-PAN state: %u group bindings, %u group members", keyMgr.GetGroupBindingCount(), numMembers);
+}
+
+void Commissioner::RestoreMultiPanState(void)
+{
+    // The bindings are read by the KeyManager. Only the Group
+    // Registry is read here. A shorter value is accepted, the missing
+    // tail is treated as empty.
+
+    uint8_t  blob[kMaxStateSize];
+    uint16_t length = sizeof(blob);
+    uint16_t offset;
+    uint8_t  numMembers;
+    uint8_t  restored = 0;
+
+    Get<KeyManager>().RestoreGroupBindings();
+
+    SuccessOrExit(Get<SettingsDriver>().Get(SettingsBase::kKeyMultiPanState, blob, &length));
+    length = Min<uint16_t>(length, sizeof(blob));
+    VerifyOrExit(length >= 2 * sizeof(uint8_t));
+    VerifyOrExit(blob[0] == KeyManager::kMultiPanStateVersion);
+
+    // Skip the bindings, then read `nMembers`.
+    offset = 2 * sizeof(uint8_t) + blob[1] * kStateBindingSize;
+    VerifyOrExit(offset < length);
+    numMembers = blob[offset++];
+
+    ClearAllBytes(mGroupRegistry);
+
+    for (uint8_t i = 0; (i < numMembers) && (offset + kStateMemberSize <= length); i++)
+    {
+        Mac::ExtAddress  eui64;
+        uint8_t          groupId;
+        GroupMembership *entry;
+
+        memcpy(eui64.m8, &blob[offset], sizeof(Mac::ExtAddress));
+        groupId = blob[offset + sizeof(Mac::ExtAddress)];
+        offset += kStateMemberSize;
+
+        if (groupId == kUnboundGroupId)
+        {
+            continue;
+        }
+
+        entry = FindGroupMembership(eui64);
+
+        if (entry == nullptr)
+        {
+            entry = GetUnusedGroupMembership();
+        }
+
+        VerifyOrExit(entry != nullptr);
+
+        entry->mEui64   = eui64;
+        entry->mGroupId = groupId;
+        restored++;
+    }
+
+exit:
+    LogInfo("Restored %u Multi-PAN group members", restored);
 }
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
