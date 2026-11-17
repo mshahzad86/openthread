@@ -643,6 +643,94 @@ uint16_t Commissioner::GetExpectedJoinerPanId(void) const
     return (expected != nullptr) ? expected->mAssignedPanId : kNoAssignedPanId;
 }
 
+bool Commissioner::UsePerPanDiscovery(void) const
+{
+    bool hasAssignedEui64 = false;
+    bool hasOther         = false;
+
+    VerifyOrExit(mState == kStateActive);
+
+    for (const Joiner &joiner : mJoiners)
+    {
+        switch (joiner.mType)
+        {
+        case Joiner::kTypeUnused:
+            break;
+
+        case Joiner::kTypeEui64:
+            hasAssignedEui64 = hasAssignedEui64 || (joiner.mAssignedPanId != kNoAssignedPanId);
+            break;
+
+        case Joiner::kTypeAny:
+        case Joiner::kTypeDiscerner:
+            hasOther = true;
+            break;
+        }
+    }
+
+exit:
+    return hasAssignedEui64 && !hasOther;
+}
+
+void Commissioner::GetDiscoveryPans(uint16_t aPanIds[], uint8_t &aCount) const
+{
+    aCount = 0;
+
+    for (const Joiner &joiner : mJoiners)
+    {
+        bool isNew = true;
+
+        if ((joiner.mType != Joiner::kTypeEui64) || (joiner.mAssignedPanId == kNoAssignedPanId))
+        {
+            continue;
+        }
+
+        for (uint8_t i = 0; i < aCount; i++)
+        {
+            if (aPanIds[i] == joiner.mAssignedPanId)
+            {
+                isNew = false;
+                break;
+            }
+        }
+
+        if (!isNew)
+        {
+            continue;
+        }
+
+        if (aCount == kMaxDiscoveryPans)
+        {
+            LogWarn("More than %u PANs to advertise, PAN 0x%04x left out", kMaxDiscoveryPans, joiner.mAssignedPanId);
+            continue;
+        }
+
+        aPanIds[aCount++] = joiner.mAssignedPanId;
+    }
+}
+
+uint8_t Commissioner::ComputeBloomFilterForPan(uint16_t aPanId, SteeringData &aSteeringData) const
+{
+    Mac::ExtAddress joinerId;
+    uint8_t         count = 0;
+
+    IgnoreError(aSteeringData.Init(SteeringData::kMaxLength));
+
+    for (const Joiner &joiner : mJoiners)
+    {
+        if ((joiner.mType != Joiner::kTypeEui64) || (joiner.mAssignedPanId != aPanId))
+        {
+            continue;
+        }
+
+        ComputeJoinerId(joiner.mSharedId.mEui64, joinerId);
+        IgnoreError(aSteeringData.UpdateBloomFilter(joinerId));
+        count++;
+    }
+
+    return count;
+}
+
 bool Commissioner::IsPanReserved(uint16_t aPanId) const
 {
     bool reserved = false;
@@ -1389,7 +1477,24 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
         VerifyOrExit(joiner != nullptr);
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-        if (joiner->mAssignedPanId != kNoAssignedPanId)
+        if ((joiner->mAssignedPanId != kNoAssignedPanId) && UsePerPanDiscovery())
+        {
+            // Per-PAN Discovery Responses: each joiner adopted the PAN whose steering data
+            // has its Joiner ID. The Joiner Router (same process) recorded the PAN the joiner's
+            // frames came in on. Unknown or different (e.g. a Bloom filter false positive):
+            // drop. The global pending PAN slot is not used here.
+            uint16_t rxPanId = kNoAssignedPanId;
+
+            if (!Get<JoinerRouter>().FindJoinerPan(joinerIid, rxPanId) || (rxPanId != joiner->mAssignedPanId))
+            {
+                LogMultiPan("PAN mismatch: joiner expects 0x%04x but 0x%04x was advertised; dropping session",
+                            joiner->mAssignedPanId, rxPanId);
+                ExitNow();
+            }
+
+            LogMultiPan("Joiner on its assigned PAN 0x%04x (per-PAN discovery)", rxPanId);
+        }
+        else if (joiner->mAssignedPanId != kNoAssignedPanId)
         {
             // The joiner keeps the PAN it learned from the Discovery Response, which the Joiner
             // Router had to pick before it could tell who was asking. Make sure it was this

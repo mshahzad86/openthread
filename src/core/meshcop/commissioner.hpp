@@ -354,6 +354,40 @@ public:
     void RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExtAddress, uint16_t aPanId);
 
     /**
+     * Maximum number of distinct PANs advertised in per-PAN Discovery Responses.
+     */
+    static constexpr uint8_t kMaxDiscoveryPans = 4;
+
+    /**
+     * Indicates whether the Joiner Router sends one Discovery Response per assigned PAN.
+     *
+     * This is the case when the Commissioner is active, at least one EUI-64 Joiner entry has an assigned PAN, and no
+     * wildcard or discerner Joiner entry exists. Otherwise the legacy single-response path is used.
+     *
+     * @retval TRUE   Send one Discovery Response per PAN (see `GetDiscoveryPans()`).
+     * @retval FALSE  Use the legacy single Discovery Response.
+     */
+    bool UsePerPanDiscovery(void) const;
+
+    /**
+     * Gets the distinct assigned PANs of the EUI-64 Joiner entries (finalized or not).
+     *
+     * @param[out] aPanIds  An array of at least `kMaxDiscoveryPans` entries to output the PAN IDs.
+     * @param[out] aCount   The number of PAN IDs written to @p aPanIds (at most `kMaxDiscoveryPans`).
+     */
+    void GetDiscoveryPans(uint16_t aPanIds[], uint8_t &aCount) const;
+
+    /**
+     * Computes the steering data (Bloom filter) of the EUI-64 Joiner entries assigned to a given PAN.
+     *
+     * @param[in]  aPanId         The assigned PAN ID.
+     * @param[out] aSteeringData  The steering data.
+     *
+     * @returns The number of Joiner entries added to @p aSteeringData.
+     */
+    uint8_t ComputeBloomFilterForPan(uint16_t aPanId, SteeringData &aSteeringData) const;
+
+    /**
      * Restores the Group Registry and the group-to-PAN bindings from non-volatile settings.
      *
      * MUST be called after the Active Dataset is restored and before the PAN Keys are restored (which rebuilds the

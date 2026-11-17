@@ -2781,22 +2781,86 @@ exit:
     LogProcessError(kTypeDiscoveryRequest, error);
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo)
+{
+    Error error = kErrorNone;
+
+#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+    if (Get<MeshCoP::Commissioner>().UsePerPanDiscovery())
+    {
+        ExitNow(error = SendPerPanDiscoveryResponses(aDestination, aInfo));
+    }
+#endif
+
+    // Legacy path (wildcard/discerner joiners, or no assigned PAN).
+    // The joiner keeps the PAN it learns from this response, so decide
+    // it exactly once here and let the frame builder read the decision.
+    error = Get<MeshCoP::JoinerRouter>().SelectPanIdForDiscovery();
+
+    if (error != kErrorNone)
+    {
+        LogProcessError(kTypeDiscoveryResponse, error);
+        ExitNow();
+    }
+
+    error = SendDiscoveryResponse(aDestination, aInfo, /* aSrcPanId */ 0, /* aSteeringData */ nullptr);
+
+exit:
+    return error;
+}
+
+#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+Error Mle::SendPerPanDiscoveryResponses(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo)
+{
+    // One response per distinct assigned PAN, back-to-back (after the
+    // single jitter of the scheduled response). Each has that PAN as
+    // source PAN and a steering filter with only the Joiner IDs
+    // assigned to it, so each joiner adopts its own PAN.
+
+    static constexpr uint8_t kMaxPans = MeshCoP::Commissioner::kMaxDiscoveryPans;
+
+    Error                  error        = kErrorNone;
+    MeshCoP::Commissioner &commissioner = Get<MeshCoP::Commissioner>();
+    uint16_t               pans[kMaxPans];
+    uint8_t                numPans;
+
+    commissioner.GetDiscoveryPans(pans, numPans);
+
+    for (uint8_t i = 0; i < numPans; i++)
+    {
+        MeshCoP::SteeringData steeringData;
+        uint8_t               numJoiners = commissioner.ComputeBloomFilterForPan(pans[i], steeringData);
+
+        LogMultiPan("DiscoveryResponse: PAN 0x%04x filter for %u joiners", pans[i], numJoiners);
+
+        SuccessOrExit(error = SendDiscoveryResponse(aDestination, aInfo, pans[i], &steeringData));
+    }
+
+exit:
+    return error;
+}
+#endif // OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+
+Error Mle::SendDiscoveryResponse(const Ip6::Address          &aDestination,
+                                 const DiscoveryResponseInfo &aInfo,
+                                 uint16_t                     aSrcPanId,
+                                 const MeshCoP::SteeringData *aSteeringData)
+#else
+Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo)
+#endif
 {
     Error                              error   = kErrorNone;
     TxMessage                         *message = nullptr;
     Tlv::Bookmark                      tlvBookmark;
     MeshCoP::DiscoveryResponseTlvValue discoveryResponseTlvValue;
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // The joiner keeps the PAN it learns from this response, so decide
-    // it exactly once here and let the frame builder read the decision.
-    SuccessOrExit(error = Get<MeshCoP::JoinerRouter>().SelectPanIdForDiscovery());
-#endif
-
     VerifyOrExit((message = NewMleMessage(kCommandDiscoveryResponse)) != nullptr, error = kErrorNoBufs);
     message->SetDirectTransmission();
     message->SetPanId(aInfo.mPanId);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    message->SetDiscoverySrcPanId(aSrcPanId);
+#endif
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     message->SetRadioType(aInfo.mRadioType);
 #endif
@@ -2829,7 +2893,16 @@ Error Mle::SendDiscoveryResponse(const Ip6::Address &aDestination, const Discove
     SuccessOrExit(error = Tlv::Append<MeshCoP::NetworkNameTlv>(
                       *message, Get<MeshCoP::NetworkIdentity>().GetNetworkName().GetAsCString()));
 
-    SuccessOrExit(error = message->AppendSteeringDataTlv());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    if (aSteeringData != nullptr)
+    {
+        SuccessOrExit(error = message->AppendSteeringDataTlv(*aSteeringData));
+    }
+    else
+#endif
+    {
+        SuccessOrExit(error = message->AppendSteeringDataTlv());
+    }
 
     SuccessOrExit(
         error = Tlv::Append<MeshCoP::JoinerUdpPortTlv>(*message, Get<MeshCoP::JoinerRouter>().GetJoinerUdpPort()));
