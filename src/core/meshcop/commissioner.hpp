@@ -47,6 +47,7 @@
 #include "common/locator.hpp"
 #include "common/log.hpp"
 #include "common/non_copyable.hpp"
+#include "common/numeric_limits.hpp"
 #include "common/timer.hpp"
 #include "mac/mac_types.hpp"
 #include "meshcop/secure_transport.hpp"
@@ -352,6 +353,14 @@ public:
      */
     void RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExtAddress, uint16_t aPanId);
 
+    /**
+     * Restores the Group Registry and the group-to-PAN bindings from non-volatile settings.
+     *
+     * MUST be called after the Active Dataset is restored and before the PAN Keys are restored (which rebuilds the
+     * PAN ID pool and re-applies the bindings).
+     */
+    void RestoreMultiPanState(void);
+
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
     /**
@@ -542,6 +551,15 @@ private:
 
     static constexpr uint16_t kMaxGroupEntries = 32;
 
+    // `MultiPanState` settings blob: u8 version, u8 nBindings, nBindings x {u8 groupId; u16 panId},
+    // u8 nMembers, nMembers x {u8 eui64[8]; u8 groupId}. Little-endian, packed.
+    static constexpr uint16_t kStateBindingSize = sizeof(uint8_t) + sizeof(uint16_t);
+    static constexpr uint16_t kStateMemberSize  = sizeof(Mac::ExtAddress) + sizeof(uint8_t);
+    static constexpr uint16_t kMaxStateSize =
+        3 * sizeof(uint8_t) + KeyManager::kMaxGroupBindings * kStateBindingSize + kMaxGroupEntries * kStateMemberSize;
+
+    static_assert(kMaxGroupEntries <= NumericLimits<uint8_t>::kMax, "nMembers must fit in a u8");
+
     static bool IsPanReservedCallback(const void *aContext, uint16_t aPanId);
 #endif
 
@@ -574,6 +592,9 @@ private:
     // rediscovers and reattaches on its own. Pure eviction - see design doc §10.4 for the
     // dataset-propagation dependency this does not itself resolve.
     void ForceDetachIfAttached(Joiner &aJoiner);
+
+    // Saves the Group Registry and the KeyManager group bindings (`MultiPanState` blob).
+    void SaveMultiPanState(void) const;
 #endif
 
     void HandleTimer(void);

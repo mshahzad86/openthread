@@ -670,6 +670,9 @@ public:
     /**
      * Tags (or untags, with `kUnboundGroupId`) a pool entry with a Commissioner Group ID.
      *
+     * The binding is also recorded in the group binding list, which survives pool rebuilds (`BuildPanIdPool()`). The
+     * list entry is kept even if no pool entry has @p aPanId.
+     *
      * @param[in] aPanId    The PAN ID of the pool entry to tag.
      * @param[in] aGroupId  The Group ID to bind, or `kUnboundGroupId` to free the entry.
      *
@@ -677,6 +680,69 @@ public:
      * @retval kErrorNotFound  No pool entry has PAN ID @p aPanId.
      */
     Error BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId);
+
+    /**
+     * Represents one group-to-PAN binding (the source of truth for the pool entries' `mGroupId`).
+     */
+    struct GroupBinding
+    {
+        uint8_t  mGroupId; ///< The Commissioner Group ID (never `kUnboundGroupId`).
+        uint16_t mPanId;   ///< The PAN ID bound to the group.
+    };
+
+    /**
+     * Maximum number of group bindings (one per pool entry).
+     */
+    static constexpr uint8_t kMaxGroupBindings = kMaxPans + 1;
+
+    /**
+     * Version of the `MultiPanState` settings blob.
+     */
+    static constexpr uint8_t kMultiPanStateVersion = 1;
+
+    /**
+     * Gets the number of entries in the group binding list.
+     *
+     * @returns The number of group bindings.
+     */
+    uint8_t GetGroupBindingCount(void) const { return mGroupBindingCount; }
+
+    /**
+     * Gets an entry of the group binding list.
+     *
+     * @param[in] aIndex  The index (MUST be smaller than `GetGroupBindingCount()`).
+     *
+     * @returns The group binding at @p aIndex.
+     */
+    const GroupBinding &GetGroupBindingAt(uint8_t aIndex) const { return mGroupBindings[aIndex]; }
+
+    /**
+     * Clears the group binding list (the pool entries are not changed).
+     */
+    void ClearGroupBindings(void) { mGroupBindingCount = 0; }
+
+    /**
+     * Adds (or replaces) the group binding of a PAN in the list, without touching the pool.
+     *
+     * @param[in] aPanId    The PAN ID.
+     * @param[in] aGroupId  The Group ID, or `kUnboundGroupId` to remove the binding of @p aPanId.
+     *
+     * @retval kErrorNone    Successfully updated the list.
+     * @retval kErrorNoBufs  The list is full.
+     */
+    Error AddGroupBinding(uint16_t aPanId, uint8_t aGroupId);
+
+    /**
+     * Re-applies the group binding list to the pool entries (`mGroupId`).
+     */
+    void ApplyGroupBindings(void);
+
+    /**
+     * Restores the group binding list from the `MultiPanState` settings blob and applies it to the pool.
+     *
+     * Only the bindings are read; the Commissioner reads the group registry from the same blob.
+     */
+    void RestoreGroupBindings(void);
 
 #if OPENTHREAD_FTD
     /**
@@ -788,6 +854,11 @@ private:
     PanIdAssignment mPanIdPool[kMaxPans + 1];
     uint8_t         mPanIdPoolSize;
     uint8_t         mNextPoolIndex;
+
+    // Group-to-PAN bindings. Kept apart from the pool so they survive
+    // `BuildPanIdPool()`; `mPanIdPool[].mGroupId` is derived from them.
+    GroupBinding mGroupBindings[kMaxGroupBindings];
+    uint8_t      mGroupBindingCount;
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
