@@ -408,6 +408,13 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
         panId = child->GetPanId();
         LogMultiPan("framer: attaching child -> PAN 0x%04x", panId);
     }
+    else if (Get<MeshCoP::JoinerRouter>().FindJoinerPan(aMacDest.GetExtended(), panId))
+    {
+        // A joiner being commissioned (DTLS relay, Joiner Entrust):
+        // the PAN its frames were received on, even when it is the
+        // router's own PAN (which the MAC peer PAN list never records).
+        LogMultiPan("framer: joiner table -> PAN 0x%04x", panId);
+    }
     else if (Get<Mac::Mac>().FindPeerPanId(aMacDest.GetExtended(), peerPanId))
     {
         // Pre-configured device or joiner: use the PAN its frames
