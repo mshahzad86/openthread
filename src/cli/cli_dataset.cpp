@@ -558,8 +558,8 @@ exit:
 otError Dataset::ParsePanKeys(Arg *&aArgs, otOperationalDataset &aDataset)
 {
     // The PAN Key list does not fit in a Dataset, so it is given to
-    // the stack directly (it is not part of the Dataset TLVs and is
-    // not persisted).
+    // the stack directly (it is not part of the Dataset TLVs; the
+    // stack saves it in its own settings entry).
 
     otError      error = OT_ERROR_NONE;
     otPanKeyList panKeys;
