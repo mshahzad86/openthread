@@ -414,9 +414,9 @@ otError otDatasetSetActive(otInstance *aInstance, const otOperationalDataset *aD
 /**
  * Sets the Multi-PAN PAN Key list.
  *
- * The PAN Key list is too large to be part of the Operational Dataset, so it is not stored in the Dataset TLVs and is
- * not persisted: it has to be set again after a reboot. Entry `i` is the Network Key of entry `i` of the Dataset's PAN
- * ID list.
+ * The PAN Key list is too large to be part of the Operational Dataset, so it is not stored in the Dataset TLVs. It is
+ * saved separately in non-volatile settings and restored at start-up. Entry `i` is the Network Key of entry `i` of the
+ * Dataset's PAN ID list.
  *
  * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
  *
