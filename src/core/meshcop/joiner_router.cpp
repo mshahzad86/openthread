@@ -53,8 +53,15 @@ JoinerRouter::JoinerRouter(Instance &aInstance)
     , mHasPendingPanId(false)
     , mPendingOrigin(kPendingNone)
     , mPendingPanId(0)
+    , mHasEntrustJoiner(false)
 #endif
 {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    for (JoinerPanEntry &entry : mJoinerPans)
+    {
+        entry.mInUse = false;
+    }
+#endif
 }
 
 void JoinerRouter::HandleNotifierEvents(Events aEvents)
@@ -129,6 +136,12 @@ void JoinerRouter::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &a
 
     LogInfo("JoinerRouter::HandleUdpReceive");
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // The message carries the PAN of the MAC frame it came in, which
+    // is the PAN the joiner adopted from its Discovery Response.
+    RecordJoinerPan(aMessageInfo.GetPeerAddr().GetIid(), aMessage.GetPanId());
+#endif
+
     SuccessOrExit(error = Get<NetworkData::Leader>().FindBorderAgentRloc(borderAgentRloc));
 
     message = Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx);
@@ -202,6 +215,14 @@ void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInf
     metadata.mMessageInfo.SetPeerPort(Tmf::kUdpPort);
     metadata.mSendTime = TimerMilli::GetNow() + kJoinerEntrustTxDelay;
     metadata.mKek      = aKek;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Pick the joiner's PAN now: the global pending PAN may change
+    // (or `mActiveJoiner` be cleared) before the entrust is sent.
+    if (!FindJoinerPan(aMessageInfo.GetPeerAddr().GetIid(), metadata.mPanId))
+    {
+        metadata.mPanId = 0;
+    }
+#endif
 
     SuccessOrExit(error = metadata.AppendTo(*message));
 
@@ -254,13 +275,22 @@ Error JoinerRouter::SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata)
 
     IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleJoinerEntrustResponse, this));
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    message = PrepareJoinerEntrustMessage(aMetadata.mPanId);
+#else
     message = PrepareJoinerEntrustMessage();
+#endif
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     Get<KeyManager>().SetKek(aMetadata.mKek);
 
     SuccessOrExit(
         error = Get<Tmf::Agent>().SendMessage(*message, aMetadata.mMessageInfo, HandleJoinerEntrustResponse, this));
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    mEntrustJoinerIid = aMetadata.mMessageInfo.GetPeerAddr().GetIid();
+    mHasEntrustJoiner = true;
+#endif
 
     LogInfo("Sent %s (len= %d)", UriToString<kUriJoinerEntrust>(), message->GetLength());
     LogCert("[THCI] direction=send | type=JOIN_ENT.ntf");
@@ -395,9 +425,103 @@ exit:
     return found;
 }
 
+const JoinerRouter::JoinerPanEntry *JoinerRouter::FindJoinerPanEntry(const Ip6::InterfaceIdentifier &aIid) const
+{
+    const JoinerPanEntry *rval = nullptr;
+
+    for (const JoinerPanEntry &entry : mJoinerPans)
+    {
+        if (entry.mInUse && (entry.mIid == aIid))
+        {
+            rval = &entry;
+            break;
+        }
+    }
+
+    return rval;
+}
+
+bool JoinerRouter::FindJoinerPan(const Ip6::InterfaceIdentifier &aIid, uint16_t &aPanId) const
+{
+    const JoinerPanEntry *entry = FindJoinerPanEntry(aIid);
+
+    if (entry != nullptr)
+    {
+        aPanId = entry->mPanId;
+    }
+
+    return (entry != nullptr);
+}
+
+bool JoinerRouter::FindJoinerPan(const Mac::ExtAddress &aExtAddress, uint16_t &aPanId) const
+{
+    Ip6::InterfaceIdentifier iid;
+
+    iid.InitFromExtAddress(aExtAddress);
+
+    return FindJoinerPan(iid, aPanId);
+}
+
+void JoinerRouter::RecordJoinerPan(const Ip6::InterfaceIdentifier &aIid, uint16_t aPanId)
+{
+    JoinerPanEntry *entry = AsNonConst(FindJoinerPanEntry(aIid));
+
+    if (entry == nullptr)
+    {
+        // Use a free entry, else replace the least recently used one.
+        for (JoinerPanEntry &candidate : mJoinerPans)
+        {
+            if (!candidate.mInUse)
+            {
+                entry = &candidate;
+                break;
+            }
+
+            if ((entry == nullptr) || (candidate.mLastUse < entry->mLastUse))
+            {
+                entry = &candidate;
+            }
+        }
+
+        if (entry->mInUse)
+        {
+            LogMultiPan("JoinerPan: table full, replacing %s (PAN 0x%04x)", entry->mIid.ToString().AsCString(),
+                        entry->mPanId);
+        }
+
+        entry->mIid   = aIid;
+        entry->mInUse = true;
+        LogMultiPan("JoinerPan: %s on PAN 0x%04x", aIid.ToString().AsCString(), aPanId);
+    }
+    else if (entry->mPanId != aPanId)
+    {
+        LogMultiPan("JoinerPan: %s moved PAN 0x%04x -> 0x%04x", aIid.ToString().AsCString(), entry->mPanId, aPanId);
+    }
+
+    entry->mPanId   = aPanId;
+    entry->mLastUse = TimerMilli::GetNow();
+}
+
+void JoinerRouter::ClearJoinerPan(const Ip6::InterfaceIdentifier &aIid)
+{
+    JoinerPanEntry *entry = AsNonConst(FindJoinerPanEntry(aIid));
+
+    VerifyOrExit(entry != nullptr);
+
+    LogMultiPan("JoinerPan: %s cleared (PAN 0x%04x)", aIid.ToString().AsCString(), entry->mPanId);
+    entry->mInUse = false;
+
+exit:
+    return;
+}
+
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(uint16_t aPanId)
+#else
 Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
+#endif
 {
     static const Tlv::Type kTlvTypes[] = {
         Tlv::kNetworkKey,      Tlv::kMeshLocalPrefix, Tlv::kExtendedPanId, Tlv::kNetworkName,
@@ -423,8 +547,20 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
         // consumes nor leaks it.
 
         KeyManager            &keyManager = Get<KeyManager>();
-        uint16_t               panId      = GetOrAllocateNextPanId();
+        uint16_t               panId;
         const PanIdAssignment *assignment;
+
+        if (aPanId != 0)
+        {
+            // The PAN the joiner's frames came in on (per-joiner PAN
+            // table), so the right key even with several joiners.
+            panId = aPanId;
+            LogMultiPan("Entrust: joiner table PAN 0x%04x", panId);
+        }
+        else
+        {
+            panId = GetOrAllocateNextPanId();
+        }
 
         assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), panId);
 
@@ -457,6 +593,16 @@ exit:
 void JoinerRouter::HandleJoinerEntrustResponse(Coap::Msg *aMsg, Error aResult)
 {
     Get<KeyManager>().ClearKek();
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // The entrust got a response or failed (including when aborted by
+    // the next one): the joiner no longer needs its table entry.
+    if (mHasEntrustJoiner)
+    {
+        mHasEntrustJoiner = false;
+        ClearJoinerPan(mEntrustJoinerIid);
+    }
+#endif
 
     VerifyOrExit(aResult != kErrorAbort);
 

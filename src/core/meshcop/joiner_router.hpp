@@ -131,6 +131,30 @@ public:
      * @retval FALSE  No PAN ID was pending.
      */
     bool LookupPendingPanId(uint16_t &aPanId);
+
+    /**
+     * Finds the PAN a joiner's frames were last received on (per-joiner PAN table).
+     *
+     * The table is filled from every joiner UDP message the Joiner Router receives, keyed by the joiner's IID.
+     *
+     * @param[in]  aIid    The joiner's Interface Identifier.
+     * @param[out] aPanId  The PAN ID (valid only when returning true).
+     *
+     * @retval TRUE   The joiner was found, @p aPanId is set.
+     * @retval FALSE  The joiner is not in the table.
+     */
+    bool FindJoinerPan(const Ip6::InterfaceIdentifier &aIid, uint16_t &aPanId) const;
+
+    /**
+     * Finds the PAN a joiner's frames were last received on, by the joiner's Extended Address.
+     *
+     * @param[in]  aExtAddress  The joiner's Extended Address.
+     * @param[out] aPanId       The PAN ID (valid only when returning true).
+     *
+     * @retval TRUE   The joiner was found, @p aPanId is set.
+     * @retval FALSE  The joiner is not in the table.
+     */
+    bool FindJoinerPan(const Mac::ExtAddress &aExtAddress, uint16_t &aPanId) const;
 #endif
 
 private:
@@ -142,11 +166,29 @@ private:
         Ip6::MessageInfo mMessageInfo; // Message info of the message to send.
         TimeMilli        mSendTime;    // Time when the message shall be sent.
         Kek              mKek;         // KEK used by MAC layer to encode this message.
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        uint16_t mPanId; // PAN of the joiner (from the per-joiner PAN table), 0 if not known.
+#endif
     };
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    static constexpr uint8_t kMaxJoinerPanEntries = 4;
+
+    struct JoinerPanEntry
+    {
+        Ip6::InterfaceIdentifier mIid;     // Joiner IID.
+        uint16_t                 mPanId;   // MAC rx PAN of the joiner's last frame.
+        TimeMilli                mLastUse; // Time the entry was last recorded (LRU replacement).
+        bool                     mInUse;
+    };
+#endif
 
     void HandleNotifierEvents(Events aEvents);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    Error DecidePanId(bool aAllowRoundRobin);
+    Error                 DecidePanId(bool aAllowRoundRobin);
+    void                  RecordJoinerPan(const Ip6::InterfaceIdentifier &aIid, uint16_t aPanId);
+    void                  ClearJoinerPan(const Ip6::InterfaceIdentifier &aIid);
+    const JoinerPanEntry *FindJoinerPanEntry(const Ip6::InterfaceIdentifier &aIid) const;
 #endif
 
     void HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
@@ -157,11 +199,15 @@ private:
 
     void HandleTimer(void);
 
-    void           Start(void);
-    void           DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
-    void           SendDelayedJoinerEntrust(void);
-    Error          SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
+    void  Start(void);
+    void  DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
+    void  SendDelayedJoinerEntrust(void);
+    Error SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    Coap::Message *PrepareJoinerEntrustMessage(uint16_t aPanId);
+#else
     Coap::Message *PrepareJoinerEntrustMessage(void);
+#endif
 
     using JoinerRouterTimer = TimerMilliIn<JoinerRouter, &JoinerRouter::HandleTimer>;
     using JoinerSocket      = Ip6::Udp::SocketIn<JoinerRouter, &JoinerRouter::HandleUdpReceive>;
@@ -186,6 +232,12 @@ private:
     bool          mHasPendingPanId;
     PendingOrigin mPendingOrigin;
     uint16_t      mPendingPanId;
+
+    // Per-joiner PAN table, and the joiner whose Joiner Entrust is in
+    // flight (its entry is cleared once the entrust completes).
+    JoinerPanEntry           mJoinerPans[kMaxJoinerPanEntries];
+    Ip6::InterfaceIdentifier mEntrustJoinerIid;
+    bool                     mHasEntrustJoiner;
 #endif
 };
 

@@ -2956,14 +2956,17 @@ Error Mle::AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild)
     // is authoritative.
     assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), aChild.GetPanId());
 
-    if (Get<MeshCoP::JoinerRouter>().LookupPendingPanId(pendingPanId))
+    if (assignment != nullptr)
+    {
+        // The child's own PAN is known: leave the pending PAN slot to
+        // the joiner it belongs to (another joiner may still need it).
+        LogMultiPan("ChildIdResponse: child PAN 0x%04x known, pending PAN kept", aChild.GetPanId());
+    }
+    else if (Get<MeshCoP::JoinerRouter>().LookupPendingPanId(pendingPanId))
     {
         LogMultiPan("ChildIdResponse: child PAN 0x%04x pending PAN 0x%04x (consumed)", aChild.GetPanId(), pendingPanId);
 
-        if (assignment == nullptr)
-        {
-            assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), pendingPanId);
-        }
+        assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), pendingPanId);
     }
 
     if (assignment == nullptr)
