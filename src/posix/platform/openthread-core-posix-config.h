@@ -130,6 +130,21 @@
 #define OPENTHREAD_CONFIG_HEAP_INTERNAL_SIZE_NO_DTLS (63 * 1024)
 #endif
 
+/*
+ * With multi-PAN the commissioner takes the whole PAN pool on one line:
+ * `dataset pankeys` with OPENTHREAD_CONFIG_MULTI_PAN_MAX_PANS (64) keys is
+ * 64 x 33 + 15 = 2127 bytes and 66 arguments. Raise both limits so it fits.
+ */
+#if defined(OPENTHREAD_CONFIG_MULTI_PAN_ENABLE) && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+#ifndef OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH
+#define OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH 2200
+#endif
+
+#ifndef OPENTHREAD_CONFIG_CLI_MAX_ARGS
+#define OPENTHREAD_CONFIG_CLI_MAX_ARGS 70
+#endif
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 #ifndef OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH
 #define OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH 640
 #endif

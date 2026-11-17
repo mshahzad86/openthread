@@ -76,6 +76,15 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_CLI_MAX_ARGS
+ *
+ * The maximum number of arguments (including the command name) accepted on one CLI line.
+ */
+#ifndef OPENTHREAD_CONFIG_CLI_MAX_ARGS
+#define OPENTHREAD_CONFIG_CLI_MAX_ARGS 32
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_CLI_LINK_METRICS_ENH_ACK_VERBOSE_ENABLE
  *
  * Define to 1 to enable unsolicited CLI output of Link Metrics data
