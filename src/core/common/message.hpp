@@ -236,11 +236,14 @@ protected:
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
         uint8_t mTimeSyncSeq; // The time sync sequence.
 #endif
-        uint16_t mLength;      // Current message length (number of bytes).
-        uint16_t mOffset;      // A byte offset within the message.
-        uint16_t mReserved;    // Number of reserved bytes (for header).
-        uint16_t mMeshDest;    // Used for unicast non-link-local messages.
-        uint16_t mPanId;       // PAN ID (used for MLE Discover Request and Response).
+        uint16_t mLength;   // Current message length (number of bytes).
+        uint16_t mOffset;   // A byte offset within the message.
+        uint16_t mReserved; // Number of reserved bytes (for header).
+        uint16_t mMeshDest; // Used for unicast non-link-local messages.
+        uint16_t mPanId;    // PAN ID (used for MLE Discover Request and Response).
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        uint16_t mDiscoverySrcPanId; // Source PAN ID of an MLE Discovery Response (Multi-PAN), 0 if not set.
+#endif
         uint32_t mDatagramTag; // The datagram tag used for 6LoWPAN frags or IPv6fragmentation.
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
         int64_t mNetworkTimeOffset; // The time offset to the Thread network time, in microseconds.
@@ -1274,6 +1277,22 @@ public:
      * @param[in]  aPanId  The IEEE 802.15.4 Destination PAN ID.
      */
     void SetPanId(uint16_t aPanId) { GetMetadata().mPanId = aPanId; }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Returns the IEEE 802.15.4 Source PAN ID to use for an MLE Discovery Response (Multi-PAN).
+     *
+     * @returns The Source PAN ID, or zero if not set (the frame builder then decides it).
+     */
+    uint16_t GetDiscoverySrcPanId(void) const { return GetMetadata().mDiscoverySrcPanId; }
+
+    /**
+     * Sets the IEEE 802.15.4 Source PAN ID to use for an MLE Discovery Response (Multi-PAN).
+     *
+     * @param[in]  aPanId  The Source PAN ID, or zero to let the frame builder decide it.
+     */
+    void SetDiscoverySrcPanId(uint16_t aPanId) { GetMetadata().mDiscoverySrcPanId = aPanId; }
+#endif
 
     /**
      * Indicates whether the Destination PAN ID is broadcast.

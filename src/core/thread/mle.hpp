@@ -1541,6 +1541,9 @@ private:
         Error AppendPendingDatasetTlv(void);
         Error AppendConnectivityTlv(void);
         Error AppendSteeringDataTlv(void);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        Error AppendSteeringDataTlv(const MeshCoP::SteeringData &aSteeringData);
+#endif
         Error AppendAddressRegistrationTlv(Child &aChild);
 #endif
         template <uint8_t kArrayLength> Error AppendTlvRequestTlv(const uint8_t (&aTlvArray)[kArrayLength])
@@ -2415,6 +2418,15 @@ private:
                            const TlvList      &aTlvList,
                            const Message      *aRequestMessage = nullptr);
     Error SendDiscoveryResponse(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    Error SendDiscoveryResponse(const Ip6::Address          &aDestination,
+                                const DiscoveryResponseInfo &aInfo,
+                                uint16_t                     aSrcPanId,
+                                const MeshCoP::SteeringData *aSteeringData);
+#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+    Error SendPerPanDiscoveryResponses(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo);
+#endif
+#endif
     void  SetStateRouter(uint16_t aRloc16);
     void  SetStateLeader(uint16_t aRloc16, LeaderStartMode aStartMode);
     void  SetStateRouterOrLeader(DeviceRole aRole, uint16_t aRloc16, LeaderStartMode aStartMode);

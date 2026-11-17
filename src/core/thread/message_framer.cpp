@@ -209,8 +209,16 @@ start:
             buildInfo.mPanIds.SetDestination(aMessage.GetPanId());
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
             // Multi-PAN: the source PAN tells the joiner which PAN it
-            // is assigned (decided by `SelectPanIdForDiscovery()`).
-            buildInfo.mPanIds.SetSource(Get<MeshCoP::JoinerRouter>().GetOrAllocateNextPanId());
+            // is assigned: set per response when one response is sent
+            // per PAN, else decided by `SelectPanIdForDiscovery()`.
+            if (aMessage.GetDiscoverySrcPanId() != 0)
+            {
+                buildInfo.mPanIds.SetSource(aMessage.GetDiscoverySrcPanId());
+            }
+            else
+            {
+                buildInfo.mPanIds.SetSource(Get<MeshCoP::JoinerRouter>().GetOrAllocateNextPanId());
+            }
 #endif
             break;
 

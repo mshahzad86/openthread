@@ -4085,6 +4085,13 @@ exit:
     return error;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+Error Mle::TxMessage::AppendSteeringDataTlv(const MeshCoP::SteeringData &aSteeringData)
+{
+    return MeshCoP::SteeringDataTlv::AppendTo(*this, aSteeringData);
+}
+#endif
+
 #endif // OPENTHREAD_FTD
 
 //---------------------------------------------------------------------------------------------------------------------

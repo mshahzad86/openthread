@@ -824,6 +824,9 @@ Message *Message::Clone(uint16_t aLength, uint16_t aReserveHeader) const
     clone->SetTimestamp(GetTimestamp());
     clone->SetMeshDest(GetMeshDest());
     clone->SetPanId(GetPanId());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    clone->SetDiscoverySrcPanId(GetDiscoverySrcPanId());
+#endif
     clone->SetChannel(GetChannel());
     clone->SetRssAverager(GetRssAverager());
     clone->SetLqiAverager(GetLqiAverager());
