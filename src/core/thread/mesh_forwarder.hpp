@@ -493,6 +493,10 @@ private:
                               Message::Priority      &aPriority);
     void  GetForwardFramePriority(RxInfo &aRxInfo, Message::Priority &aPriority);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    bool       IsMultiPanBroadcast(const Message &aMessage, const Mac::Address &aMacDest) const;
+    Mac::PanId FindNextBroadcastPanId(Mac::PanId aPanId) const;
+#endif
 #endif
 
     void PauseMessageTransmissions(void) { mTxPaused = true; }
