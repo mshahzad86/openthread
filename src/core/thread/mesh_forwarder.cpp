@@ -494,7 +494,13 @@ void MeshForwarder::ScheduleTransmissionTask(void)
     mSendMessage = PrepareNextDirectTransmission();
     VerifyOrExit(mSendMessage != nullptr);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // Multi-PAN: the tx status of a broadcast sent once per PAN
+    // covers all of its copies, so only the first copy resets it.
+    if ((mSendMessage->GetOffset() == 0) && (mSendMessage->GetBroadcastPanId() == 0))
+#else
     if (mSendMessage->GetOffset() == 0)
+#endif
     {
         mSendMessage->SetTxSuccess(true);
     }
@@ -737,6 +743,15 @@ Mac::TxFrame *MeshForwarder::PrepareFrame(Mac::TxFrames &aTxFrames)
         mMessageNextOffset = Get<MessageFramer>().PrepareFrame(*frame, *mSendMessage, mMacAddrs, mAddMeshHeader,
                                                                mMeshSource, mMeshDest, addFragHeader);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+        if ((mSendMessage->GetOffset() == 0) && IsMultiPanBroadcast(*mSendMessage, mMacAddrs.mDestination))
+        {
+            LogMultiPan("framer: broadcast copy -> PAN 0x%04x", (mSendMessage->GetBroadcastPanId() != 0)
+                                                                    ? mSendMessage->GetBroadcastPanId()
+                                                                    : Get<Mac::Mac>().GetPanId());
+        }
+#endif
+
         if (mSendMessage->IsMleCommand(Mle::kCommandChildIdRequest) && mSendMessage->IsLinkSecurityEnabled())
         {
             LogNote("Child ID Request requires fragmentation, aborting tx");
@@ -944,6 +959,22 @@ void MeshForwarder::UpdateSendMessage(Error aFrameTxError, Mac::Address &aMacDes
         ExitNow();
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // Multi-PAN: once a broadcast copy is fully sent, send the
+    // message again on the next PAN that has an rx-on child.
+    if (IsMultiPanBroadcast(*mSendMessage, aMacDest))
+    {
+        Mac::PanId nextPanId = FindNextBroadcastPanId(mSendMessage->GetBroadcastPanId());
+
+        if (nextPanId != 0)
+        {
+            mSendMessage->SetBroadcastPanId(nextPanId);
+            mSendMessage->SetOffset(0);
+            ExitNow();
+        }
+    }
+#endif
+
     txError = aFrameTxError;
 
     if (aNeighbor != nullptr)
@@ -990,6 +1021,9 @@ void MeshForwarder::FinalizeMessageDirectTx(Message &aMessage, Error aError)
 
     aMessage.ClearDirectTransmission();
     aMessage.SetOffset(0);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    aMessage.SetBroadcastPanId(0);
+#endif
 
     if (aError != kErrorNone)
     {

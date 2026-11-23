@@ -243,6 +243,7 @@ protected:
         uint16_t mPanId;    // PAN ID (used for MLE Discover Request and Response).
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         uint16_t mDiscoverySrcPanId; // Source PAN ID of an MLE Discovery Response (Multi-PAN), 0 if not set.
+        uint16_t mBroadcastPanId;    // PAN ID of the broadcast copy being sent (Multi-PAN), 0 for the own PAN.
 #endif
         uint32_t mDatagramTag; // The datagram tag used for 6LoWPAN frags or IPv6fragmentation.
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
@@ -1292,6 +1293,23 @@ public:
      * @param[in]  aPanId  The Source PAN ID, or zero to let the frame builder decide it.
      */
     void SetDiscoverySrcPanId(uint16_t aPanId) { GetMetadata().mDiscoverySrcPanId = aPanId; }
+
+    /**
+     * Returns the PAN ID of the direct broadcast copy of this message being sent (Multi-PAN).
+     *
+     * A router with children on Multi-PAN pool PANs sends a link-secured broadcast once on its own PAN and then once
+     * on each other PAN that has an rx-on-when-idle child.
+     *
+     * @returns The PAN ID of the copy being sent, or zero for the copy on the router's own PAN.
+     */
+    uint16_t GetBroadcastPanId(void) const { return GetMetadata().mBroadcastPanId; }
+
+    /**
+     * Sets the PAN ID of the direct broadcast copy of this message being sent (Multi-PAN).
+     *
+     * @param[in]  aPanId  The PAN ID of the copy, or zero for the copy on the router's own PAN.
+     */
+    void SetBroadcastPanId(uint16_t aPanId) { GetMetadata().mBroadcastPanId = aPanId; }
 #endif
 
     /**

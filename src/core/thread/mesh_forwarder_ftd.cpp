@@ -791,6 +791,63 @@ exit:
     aRxInfo.mFrameData = savedFrameData;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
+bool MeshForwarder::IsMultiPanBroadcast(const Message &aMessage, const Mac::Address &aMacDest) const
+{
+    // Indicates whether a direct transmission is a broadcast that a
+    // Multi-PAN router sends once per PAN with an rx-on child.
+    //
+    // Children on Multi-PAN pool PANs only accept frames for their
+    // own PAN, secured with that PAN's MAC key (the MAC key is picked
+    // from the frame's PAN), so a broadcast on the router's own PAN
+    // never reaches them. This covers link-secured IPv6 broadcasts
+    // (multicast data, including MPL). MLE broadcasts are excluded:
+    // they are not link-secured and use the router's own PAN/MLE key.
+    // Sleepy and CSL children get multicasts as indirect unicast
+    // frames, which already use the child's PAN.
+
+    return aMacDest.IsBroadcast() && (aMessage.GetType() == Message::kTypeIp6) && aMessage.IsLinkSecurityEnabled() &&
+           !aMessage.IsSubTypeMle() && Get<Mle::Mle>().IsRouterOrLeader();
+}
+
+Mac::PanId MeshForwarder::FindNextBroadcastPanId(Mac::PanId aPanId) const
+{
+    // Finds the PAN of the next broadcast copy after the one on
+    // `aPanId` (zero for the copy on the router's own PAN): the
+    // lowest PAN ID above `aPanId` among the PANs of rx-on children,
+    // other than the router's own PAN. Copies go out in increasing
+    // PAN ID order, so each PAN gets one copy even if the child table
+    // changes between copies. Returns zero if there is none.
+
+    Mac::PanId ownPanId  = Get<Mac::Mac>().GetPanId();
+    Mac::PanId nextPanId = 0;
+
+    for (const Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
+    {
+        Mac::PanId childPanId = child.GetPanId();
+
+        if (!child.IsRxOnWhenIdle() || (childPanId == 0) || (childPanId == ownPanId) || (childPanId <= aPanId))
+        {
+            continue;
+        }
+
+        if (!Get<Mac::Mac>().IsPanIdInList(childPanId))
+        {
+            continue;
+        }
+
+        if ((nextPanId == 0) || (childPanId < nextPanId))
+        {
+            nextPanId = childPanId;
+        }
+    }
+
+    return nextPanId;
+}
+
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 // LCOV_EXCL_START
 
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_NOTE)

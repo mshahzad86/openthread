@@ -191,6 +191,16 @@ start:
 
     buildInfo.mPanIds.SetBothSourceDestination(DeterminePanId(aMacAddrs.mDestination, kAnyPeer));
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // Multi-PAN: a broadcast is sent once per PAN that has an rx-on
+    // child (see `MeshForwarder`); the message holds the PAN of the
+    // copy being sent, zero meaning the router's own PAN.
+    if (aMacAddrs.mDestination.IsBroadcast() && (aMessage.GetBroadcastPanId() != 0))
+    {
+        buildInfo.mPanIds.SetBothSourceDestination(aMessage.GetBroadcastPanId());
+    }
+#endif
+
     if (aMessage.IsSubTypeMle())
     {
         switch (aMessage.GetMleCommand())
@@ -384,6 +394,8 @@ Mac::PanId MessageFramer::DeterminePanId(const Mac::Address &aMacDest, PeerScope
     // peer that is not a valid neighbor (a child attaching, a joiner,
     // or a device with a pre-configured dataset) uses the PAN it was
     // seen on, else the PAN being handed out to the next joiner.
+    // A broadcast destination always gets the router's own PAN here;
+    // the per-PAN broadcast copies are chosen by `MeshForwarder`.
 
     Mac::PanId panId = Get<Mac::Mac>().GetPanId();
 
