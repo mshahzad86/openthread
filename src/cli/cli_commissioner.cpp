@@ -147,17 +147,6 @@ exit:
  * PAN; the rest of the group is unaffected.
  * @sa otCommissionerRemoveGroupMember
  *
- * @cli commissioner group rekey
- * @code
- * commissioner group rekey 5
- * Done
- * @endcode
- * @cparam commissioner group rekey @ca{groupid}
- * @par
- * Allocates a fresh PAN/Network Key for the group and moves every current member onto
- * it, force-detaching each one that is currently attached.
- * @sa otCommissionerRekeyGroup
- *
  * @cli commissioner group delete
  * @code
  * commissioner group delete 5
@@ -185,11 +174,6 @@ template <> otError Commissioner::Process<Cmd("group")>(Arg aArgs[])
     {
         SuccessOrExit(error = aArgs[1].ParseAsHexString(addr.m8));
         error = otCommissionerRemoveGroupMember(GetInstancePtr(), &addr);
-    }
-    else if (aArgs[0] == "rekey")
-    {
-        SuccessOrExit(error = aArgs[1].ParseAsUint8(groupId));
-        error = otCommissionerRekeyGroup(GetInstancePtr(), groupId);
     }
     else if (aArgs[0] == "delete")
     {

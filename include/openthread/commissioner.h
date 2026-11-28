@@ -321,19 +321,6 @@ otError otCommissionerAddGroupMember(otInstance *aInstance, const otExtAddress *
 otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddress *aEui64);
 
 /**
- * Rekeys a group: allocates a fresh PAN/Network Key and moves every current member onto
- * it, force-detaching each one that is currently attached.
- *
- * @param[in]  aInstance  A pointer to an OpenThread instance.
- * @param[in]  aGroupId   The Group ID to rekey.
- *
- * @retval OT_ERROR_NONE       Successfully rekeyed the group.
- * @retval OT_ERROR_NOT_FOUND  @p aGroupId has no current PAN binding (no member has joined yet).
- * @retval OT_ERROR_NO_BUFS    The PAN ID pool has no free entry for the new PAN.
- */
-otError otCommissionerRekeyGroup(otInstance *aInstance, uint8_t aGroupId);
-
-/**
  * Disbands a group: frees its PAN binding and every member's Group Registry entry, and
  * force-detaches each currently-assigned member so it falls back to a solo PAN.
  *
