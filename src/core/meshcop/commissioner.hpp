@@ -281,18 +281,6 @@ public:
     Error RemoveGroupMember(const Mac::ExtAddress &aEui64);
 
     /**
-     * Rekeys a group: allocates a fresh PAN/Network Key and moves every current member of
-     * @p aGroupId onto it, force-detaching each one that is currently attached.
-     *
-     * @param[in]  aGroupId  The Group ID to rekey.
-     *
-     * @retval kErrorNone       Successfully rekeyed the group.
-     * @retval kErrorNotFound   @p aGroupId has no current PAN binding (no member has joined yet).
-     * @retval kErrorNoBufs     The PAN ID pool has no free entry for the new PAN.
-     */
-    Error RekeyGroup(uint8_t aGroupId);
-
-    /**
      * Disbands a group: frees its PAN binding and every member's Group Registry entry, and
      * force-detaches each currently-assigned member so it falls back to a solo PAN.
      *

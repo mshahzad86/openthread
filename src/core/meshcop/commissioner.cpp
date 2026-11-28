@@ -907,44 +907,6 @@ exit:
     return error;
 }
 
-Error Commissioner::RekeyGroup(uint8_t aGroupId)
-{
-    Error                  error  = kErrorNone;
-    KeyManager            &keyMgr = Get<KeyManager>();
-    const PanIdAssignment *oldBinding;
-    uint16_t               oldPanId;
-    const PanIdAssignment *fresh;
-
-    VerifyOrExit(aGroupId != kUnboundGroupId, error = kErrorInvalidArgs);
-
-    oldBinding = keyMgr.FindGroupBinding(aGroupId);
-    VerifyOrExit(oldBinding != nullptr, error = kErrorNotFound);
-    oldPanId = oldBinding->mPanId;
-
-    fresh = AllocatePanId();
-    VerifyOrExit(fresh != nullptr, error = kErrorNoBufs);
-
-    IgnoreError(keyMgr.BindPanIdToGroup(oldPanId, kUnboundGroupId));
-    IgnoreError(keyMgr.BindPanIdToGroup(fresh->mPanId, aGroupId));
-
-    // Move every remaining member onto the new PAN and force-detach it (design doc §11.2).
-    // A member already removed via RemoveGroupMember()/RemoveJoiner() first is no longer
-    // in `mJoiners[]` and is skipped - it has no path back onto the new key.
-    for (Joiner &joiner : mJoiners)
-    {
-        if ((joiner.mType != Joiner::kTypeUnused) && (joiner.mAssignedPanId == oldPanId))
-        {
-            joiner.mAssignedPanId = fresh->mPanId;
-            ForceDetachIfAttached(joiner);
-        }
-    }
-
-    SaveMultiPanState();
-
-exit:
-    return error;
-}
-
 Error Commissioner::DeleteGroup(uint8_t aGroupId)
 {
     Error                  error  = kErrorNone;

@@ -122,11 +122,6 @@ otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddres
     return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().RemoveGroupMember(AsCoreType(aEui64));
 }
 
-otError otCommissionerRekeyGroup(otInstance *aInstance, uint8_t aGroupId)
-{
-    return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().RekeyGroup(aGroupId);
-}
-
 otError otCommissionerDeleteGroup(otInstance *aInstance, uint8_t aGroupId)
 {
     return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().DeleteGroup(aGroupId);
