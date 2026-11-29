@@ -740,6 +740,18 @@ Mac::TxFrame *MeshForwarder::PrepareFrame(Mac::TxFrames &aTxFrames)
             ExitNow(frame = nullptr);
         }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+        // Multi-PAN (scoped broadcast): a link-secured broadcast goes
+        // out once, on the PAN of the child that originated it, or on
+        // the router's own PAN for anything else (router-originated,
+        // or from a device on the router's own PAN).
+        if ((mSendMessage->GetOffset() == 0) && (mSendMessage->GetBroadcastPanId() == 0) &&
+            IsMultiPanBroadcast(*mSendMessage, mMacAddrs.mDestination))
+        {
+            mSendMessage->SetBroadcastPanId(FindBroadcastOriginPanId(*mSendMessage));
+        }
+#endif
+
         mMessageNextOffset = Get<MessageFramer>().PrepareFrame(*frame, *mSendMessage, mMacAddrs, mAddMeshHeader,
                                                                mMeshSource, mMeshDest, addFragHeader);
 
@@ -959,21 +971,7 @@ void MeshForwarder::UpdateSendMessage(Error aFrameTxError, Mac::Address &aMacDes
         ExitNow();
     }
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
-    // Multi-PAN: once a broadcast copy is fully sent, send the
-    // message again on the next PAN that has an rx-on child.
-    if (IsMultiPanBroadcast(*mSendMessage, aMacDest))
-    {
-        Mac::PanId nextPanId = FindNextBroadcastPanId(mSendMessage->GetBroadcastPanId());
-
-        if (nextPanId != 0)
-        {
-            mSendMessage->SetBroadcastPanId(nextPanId);
-            mSendMessage->SetOffset(0);
-            ExitNow();
-        }
-    }
-#endif
+    // Multi-PAN (scoped broadcast): no further copies on other PANs.
 
     txError = aFrameTxError;
 

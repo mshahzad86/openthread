@@ -495,7 +495,8 @@ private:
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     bool       IsMultiPanBroadcast(const Message &aMessage, const Mac::Address &aMacDest) const;
-    Mac::PanId FindNextBroadcastPanId(Mac::PanId aPanId) const;
+    Mac::PanId FindBroadcastOriginPanId(const Message &aMessage) const;
+    Mac::PanId FindChildPanId(const Ip6::Address &aAddress) const;
 #endif
 #endif
 

@@ -811,39 +811,52 @@ bool MeshForwarder::IsMultiPanBroadcast(const Message &aMessage, const Mac::Addr
            !aMessage.IsSubTypeMle() && Get<Mle::Mle>().IsRouterOrLeader();
 }
 
-Mac::PanId MeshForwarder::FindNextBroadcastPanId(Mac::PanId aPanId) const
+Mac::PanId MeshForwarder::FindBroadcastOriginPanId(const Message &aMessage) const
 {
-    // Finds the PAN of the next broadcast copy after the one on
-    // `aPanId` (zero for the copy on the router's own PAN): the
-    // lowest PAN ID above `aPanId` among the PANs of rx-on children,
-    // other than the router's own PAN. Copies go out in increasing
-    // PAN ID order, so each PAN gets one copy even if the child table
-    // changes between copies. Returns zero if there is none.
+    // Scoped broadcast: the PAN of the single broadcast copy. It is
+    // the PAN of the child whose address is the IPv6 source of the
+    // message (for an IPv6-in-IPv6 MPL message, the outer source),
+    // if that PAN is in the Multi-PAN PAN ID list and is not the
+    // router's own PAN. Returns zero (= the router's own PAN) for
+    // anything else: a message the router originated, one from a
+    // device on the router's own PAN, or a source that is not a
+    // child (or whose PAN is not known yet).
 
-    Mac::PanId ownPanId  = Get<Mac::Mac>().GetPanId();
-    Mac::PanId nextPanId = 0;
+    Ip6::Header header;
+    Mac::PanId  panId = 0;
+
+    SuccessOrExit(aMessage.Read(0, header));
+    VerifyOrExit(!Get<ThreadNetif>().HasUnicastAddress(header.GetSource()));
+
+    panId = FindChildPanId(header.GetSource());
+
+    if ((panId == Get<Mac::Mac>().GetPanId()) || !Get<Mac::Mac>().IsPanIdInList(panId))
+    {
+        panId = 0;
+    }
+
+exit:
+    return panId;
+}
+
+Mac::PanId MeshForwarder::FindChildPanId(const Ip6::Address &aAddress) const
+{
+    // The PAN of the valid (or restoring) child that owns `aAddress`
+    // (a registered address, or its RLOC), zero if there is none.
+
+    Mac::PanId panId = 0;
 
     for (const Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
     {
-        Mac::PanId childPanId = child.GetPanId();
-
-        if (!child.IsRxOnWhenIdle() || (childPanId == 0) || (childPanId == ownPanId) || (childPanId <= aPanId))
+        if (child.HasIp6Address(aAddress) ||
+            (Get<Mle::Mle>().IsRoutingLocator(aAddress) && (child.GetRloc16() == aAddress.GetIid().GetLocator())))
         {
-            continue;
-        }
-
-        if (!Get<Mac::Mac>().IsPanIdInList(childPanId))
-        {
-            continue;
-        }
-
-        if ((nextPanId == 0) || (childPanId < nextPanId))
-        {
-            nextPanId = childPanId;
+            panId = child.GetPanId();
+            break;
         }
     }
 
-    return nextPanId;
+    return panId;
 }
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
