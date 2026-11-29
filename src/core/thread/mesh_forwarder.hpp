@@ -173,6 +173,23 @@ public:
     void RemoveMessagesForChild(Child &aChild, Message::Checker aChecker);
 #endif
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    /**
+     * Applies the Multi-PAN inter-PAN forwarding policy to a unicast IPv6 message the router is about to forward.
+     *
+     * The PAN of an address is the PAN of the child that owns it, or the router's own PAN for any other address. A
+     * message is forwarded only if its source and destination are on the same PAN, so a member of one PAN cannot reach
+     * a device on another PAN through the router. Traffic to or from the router itself is not forwarded traffic and is
+     * not affected.
+     *
+     * @param[in] aHeader  The IPv6 header of the message.
+     *
+     * @retval TRUE   The message may be forwarded.
+     * @retval FALSE  The message crosses PANs and must be dropped.
+     */
+    bool IsInterPanForwardAllowed(const Ip6::Header &aHeader) const;
+#endif
+
     /**
      * Frees unicast/multicast MLE Data Responses from Send Message Queue if any.
      */

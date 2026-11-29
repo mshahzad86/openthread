@@ -846,6 +846,38 @@ Mac::PanId MeshForwarder::FindNextBroadcastPanId(Mac::PanId aPanId) const
     return nextPanId;
 }
 
+bool MeshForwarder::IsInterPanForwardAllowed(const Ip6::Header &aHeader) const
+{
+    Mac::PanId ownPanId = Get<Mac::Mac>().GetPanId();
+    Mac::PanId srcPanId = ownPanId;
+    Mac::PanId dstPanId = ownPanId;
+    bool       allowed;
+
+    for (const Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
+    {
+        for (uint8_t i = 0; i < 2; i++)
+        {
+            const Ip6::Address &address = (i == 0) ? aHeader.GetSource() : aHeader.GetDestination();
+            Mac::PanId         &panId   = (i == 0) ? srcPanId : dstPanId;
+
+            if (child.HasIp6Address(address) ||
+                (Get<Mle::Mle>().IsRoutingLocator(address) && (child.GetRloc16() == address.GetIid().GetLocator())))
+            {
+                panId = child.GetPanIdOr(ownPanId);
+            }
+        }
+    }
+
+    allowed = (srcPanId == dstPanId);
+
+    if (!allowed)
+    {
+        LogMultiPan("policy: drop forward PAN 0x%04x -> PAN 0x%04x", srcPanId, dstPanId);
+    }
+
+    return allowed;
+}
+
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 // LCOV_EXCL_START

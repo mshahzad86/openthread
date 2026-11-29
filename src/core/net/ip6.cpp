@@ -1380,6 +1380,14 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
         if (aMessagePtr->IsOriginThreadNetif())
         {
             VerifyOrExit(Get<Mle::Mle>().IsRouterOrLeader());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+            // Multi-PAN inter-PAN forwarding policy (unicast only;
+            // multicast scoping is a separate change).
+            if (!header.GetDestination().IsMulticast())
+            {
+                VerifyOrExit(Get<MeshForwarder>().IsInterPanForwardAllowed(header), error = kErrorDrop);
+            }
+#endif
             header.SetHopLimit(header.GetHopLimit() - 1);
         }
 
