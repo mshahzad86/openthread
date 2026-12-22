@@ -2138,6 +2138,16 @@ void Mle::HandleChildIdRequest(RxInfo &aRxInfo)
     else
     {
         RemoveNeighbor(*child);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Multi-PAN: a child that re-attaches while still Valid here (its
+        // link dropped and we did not notice) must stay findable while the
+        // Child ID Response is secured. `RemoveNeighbor()` left it Invalid,
+        // so `TxMessage::DeterminePanId()` did not find it and secured the
+        // response with the router's own MLE key; the child, which only has
+        // the key of its PAN, could not decrypt it and never re-attached.
+        // Use the state a first attach has (the child keeps its PAN).
+        child->SetState(Neighbor::kStateChildIdRequest);
+#endif
     }
 
     child->SetLastHeard(TimerMilli::GetNow());
