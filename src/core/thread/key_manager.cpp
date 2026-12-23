@@ -36,6 +36,9 @@
 #include "crypto/hkdf_sha256.hpp"
 #include "crypto/storage.hpp"
 #include "instance/instance.hpp"
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+#include "meshcop/dataset.hpp"
+#endif
 #include "thread/device_assignment.hpp"
 
 namespace ot {
@@ -483,7 +486,32 @@ void KeyManager::UpdatePanKeyMaterial(void)
 
 void KeyManager::SetPanIds(const otPanIdList &aPanIds)
 {
-    mPanIdCount = Min<uint8_t>(aPanIds.mCount, kMaxPans);
+    uint8_t newCount = Min<uint8_t>(aPanIds.mCount, kMaxPans);
+
+    // Fix 3: a PAN in the current list and not in the new one is removed
+    // (by value, independent of positions and keys). Its children are
+    // evicted and its state purged before its keys go. At boot the current
+    // list is empty, so nothing is removed then.
+    for (uint8_t i = 0; i < mPanIdCount; i++)
+    {
+        bool kept = false;
+
+        for (uint8_t j = 0; j < newCount; j++)
+        {
+            if (aPanIds.mPanIds[j] == mPanIds[i])
+            {
+                kept = true;
+                break;
+            }
+        }
+
+        if (!kept)
+        {
+            HandlePanRemoved(mPanIds[i]);
+        }
+    }
+
+    mPanIdCount = newCount;
 
     for (uint8_t i = 0; i < mPanIdCount; i++)
     {
@@ -500,6 +528,88 @@ void KeyManager::SetPanIds(const otPanIdList &aPanIds)
     CheckForKeyRotation();
     UpdatePanKeyMaterial();
     Get<Mac::Mac>().UpdateMultiPanIds();
+}
+
+void KeyManager::HandlePanRemoved(Mac::PanId aPanId)
+{
+    // Fix 3: a removed PAN is revoked. Its children lose their parent now,
+    // and nothing that still points at the PAN may hand it out again.
+
+    LogNote("Multi-PAN: PAN 0x%04x removed from the PAN ID list", aPanId);
+
+#if OPENTHREAD_FTD
+    IgnoreReturnValue(Get<Mle::Mle>().EvictChildrenOnPan(aPanId));
+    Get<MeshCoP::JoinerRouter>().HandlePanRemoved(aPanId);
+#endif
+    Get<Mac::Mac>().ForgetPeerPanId(aPanId);
+
+    // The group binding is dropped, not kept for "when the PAN is back":
+    // the group's next member gets a fresh PAN.
+    IgnoreError(AddGroupBinding(aPanId, kUnboundGroupId));
+
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+    Get<MeshCoP::Commissioner>().HandlePanRemoved(aPanId); // joiner entries; saves the Multi-PAN state
+#endif
+}
+
+bool KeyManager::HasSamePanIdList(const MeshCoP::Dataset &aDataset) const
+{
+    // Fix 3: same PAN IDs in the same order as the current list (keys pair
+    // with PAN IDs by position). An absent PAN ID list is the empty list.
+
+    otPanIdList list;
+    bool        same = false;
+
+    ClearAllBytes(list);
+    IgnoreError(aDataset.Read<MeshCoP::PanIdsTlv>(list));
+
+    VerifyOrExit(Min<uint8_t>(list.mCount, kMaxPans) == mPanIdCount);
+
+    for (uint8_t i = 0; i < mPanIdCount; i++)
+    {
+        VerifyOrExit(list.mPanIds[i] == mPanIds[i]);
+    }
+
+    same = true;
+
+exit:
+    return same;
+}
+
+Error KeyManager::PreparePanKeysForCommit(const MeshCoP::Dataset &aDataset, const otPanKeyList *aPanKeys)
+{
+    // Fix 3: PAN IDs and PAN keys change in one step. The keys are loaded
+    // here without being pushed; `SetPanIds()`, called when the dataset is
+    // applied right after, pushes the consistent pairs once.
+
+    Error       error = kErrorNone;
+    otPanIdList list;
+
+    // Only a leader or a disabled device applies an Active Dataset right
+    // away (`DatasetManager::SaveLocal()`).
+    VerifyOrExit(Get<Mle::Mle>().IsLeader() || Get<Mle::Mle>().IsDisabled(), error = kErrorInvalidState);
+
+    if (aPanKeys == nullptr)
+    {
+        // The keys stay: only allowed while they still pair with the same list.
+        VerifyOrExit(HasSamePanIdList(aDataset), error = kErrorInvalidState);
+        ExitNow();
+    }
+
+    ClearAllBytes(list);
+    IgnoreError(aDataset.Read<MeshCoP::PanIdsTlv>(list));
+    VerifyOrExit(aPanKeys->mCount == list.mCount, error = kErrorInvalidArgs);
+    VerifyOrExit(aPanKeys->mCount <= kMaxPans, error = kErrorInvalidArgs);
+
+    mPanKeyCount = aPanKeys->mCount;
+
+    for (uint8_t i = 0; i < mPanKeyCount; i++)
+    {
+        memcpy(mPanKeys[i].m8, aPanKeys->mPanKeys[i].m8, NetworkKey::kSize);
+    }
+
+exit:
+    return error;
 }
 
 void KeyManager::SetPanKeys(const otPanKeyList &aPanKeys)

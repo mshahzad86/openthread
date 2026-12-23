@@ -786,6 +786,22 @@ void Commissioner::RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExt
     }
 }
 
+void Commissioner::HandlePanRemoved(uint16_t aPanId)
+{
+    for (Joiner &joiner : mJoiners)
+    {
+        if ((joiner.mType == Joiner::kTypeUnused) || (joiner.mAssignedPanId != aPanId))
+        {
+            continue;
+        }
+
+        LogInfo("Multi-PAN: joiner entry removed, its PAN 0x%04x was removed", aPanId);
+        RemoveJoinerEntry(joiner);
+    }
+
+    SaveMultiPanState();
+}
+
 void Commissioner::ForceDetachIfAttached(Joiner &aJoiner)
 {
     Mac::ExtAddress noChildAddress;

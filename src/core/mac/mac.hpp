@@ -221,6 +221,13 @@ public:
      * @retval FALSE  No PAN ID is known for @p aExtAddress.
      */
     bool FindPeerPanId(const ExtAddress &aExtAddress, PanId &aPanId) const;
+
+    /**
+     * Forgets every peer recently seen on a PAN that was removed from the Multi-PAN PAN ID list (Fix 3).
+     *
+     * @param[in] aPanId  The removed PAN ID.
+     */
+    void ForgetPeerPanId(PanId aPanId);
 #endif
 
 #if OPENTHREAD_FTD

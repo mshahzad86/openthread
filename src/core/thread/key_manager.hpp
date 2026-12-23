@@ -56,6 +56,12 @@
 
 namespace ot {
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+namespace MeshCoP {
+class Dataset;
+}
+#endif
+
 /**
  * @addtogroup core-security
  *
@@ -564,6 +570,39 @@ public:
     void SetPanIds(const otPanIdList &aPanIds);
 
     /**
+     * Indicates whether a dataset carries the same PAN ID list (same PAN IDs, same order) as the current one.
+     *
+     * An absent PAN ID list TLV is the empty list. Keys pair with PAN IDs by position, so only an identical list keeps
+     * every PAN on its own key (Fix 3).
+     *
+     * @param[in] aDataset  The dataset.
+     *
+     * @retval TRUE   The lists are identical.
+     * @retval FALSE  The lists differ.
+     */
+    bool HasSamePanIdList(const MeshCoP::Dataset &aDataset) const;
+
+    /**
+     * Prepares the PAN keys for an Active Dataset commit, so PAN IDs and keys change together (Fix 3).
+     *
+     * With @p aPanKeys, the keys are loaded (not pushed: applying the dataset right after does that) and must match
+     * the number of PAN IDs in @p aDataset. Without, the dataset must keep the current PAN ID list.
+     *
+     * @param[in] aDataset  The Active Dataset about to be committed.
+     * @param[in] aPanKeys  The PAN keys that pair with its PAN ID list, or `nullptr` to keep the current keys.
+     *
+     * @retval kErrorNone          Ready to commit.
+     * @retval kErrorInvalidState  Not leader or disabled, or the PAN ID list changes without keys.
+     * @retval kErrorInvalidArgs   The number of keys differs from the number of PAN IDs.
+     */
+    Error PreparePanKeysForCommit(const MeshCoP::Dataset &aDataset, const otPanKeyList *aPanKeys);
+
+    /**
+     * Saves the PAN Key list in non-volatile settings.
+     */
+    void SavePanKeys(void) const;
+
+    /**
      * Sets the Multi-PAN PAN Key list.
      *
      * The PAN Keys are not part of the Operational Dataset, so the list is also saved in non-volatile settings.
@@ -804,7 +843,7 @@ private:
     uint8_t GetNumKeyedPans(void) const;
     int16_t FindKeyedPanIndex(Mac::PanId aPanId) const;
     void    HandlePanKeysChanged(void);
-    void    SavePanKeys(void) const;
+    void    HandlePanRemoved(Mac::PanId aPanId);
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE

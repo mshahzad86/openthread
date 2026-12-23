@@ -1059,6 +1059,20 @@ public:
      */
     void RemoveRouterLink(Router &aRouter);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Removes every child attached on a PAN that was just removed from the Multi-PAN PAN ID list (Fix 3).
+     *
+     * Children in any state are removed (also attaching ones), with their settings entry, so they are not restored
+     * after a restart either.
+     *
+     * @param[in]  aPanId  The removed PAN ID.
+     *
+     * @returns The number of children removed.
+     */
+    uint16_t EvictChildrenOnPan(Mac::PanId aPanId);
+#endif
+
     /**
      * Indicates whether or not the given Thread partition attributes are preferred.
      *
@@ -2409,14 +2423,20 @@ private:
     void     SendParentResponse(const ParentResponseInfo &aInfo);
     Error    SendChildIdResponse(Child &aChild);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    Error AppendMultiPanActiveDatasetTlv(TxMessage &aMessage, Child &aChild);
+    Error ValidateChildPan(const Child &aChild) const;
+    Error AppendDatasetTlvForPeer(TxMessage             &aMessage,
+                                  MeshCoP::Dataset::Type aType,
+                                  Mac::PanId             aPeerPanId,
+                                  bool                   aIsChild) const;
+    void  ScheduleDatasetUpdateToPoolChildren(void);
 #endif
     Error SendChildUpdateRequestToChild(Child &aChild);
     void  SendChildUpdateResponseToChild(Child *aChild, const ChildUpdateResponseInfo &aInfo);
     void  SendMulticastDataResponse(void);
     void  SendDataResponse(const Ip6::Address &aDestination,
                            const TlvList      &aTlvList,
-                           const Message      *aRequestMessage = nullptr);
+                           const Message      *aRequestMessage = nullptr,
+                           const Neighbor     *aNeighbor       = nullptr);
     Error SendDiscoveryResponse(const Ip6::Address &aDestination, const DiscoveryResponseInfo &aInfo);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     Error SendDiscoveryResponse(const Ip6::Address          &aDestination,

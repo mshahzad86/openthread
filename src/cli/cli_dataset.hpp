@@ -142,6 +142,12 @@ private:
     otError ParseSecurityPolicy(otSecurityPolicy &aSecurityPolicy, Arg *&aArgs);
 
     static otOperationalDatasetTlvs sDatasetTlvs;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    static void ClearStagedPanKeys(void);
+
+    static otPanKeyList sStagedPanKeys;    // `dataset pankeys`, applied at `dataset commit active` (Fix 3)
+    static bool         sHasStagedPanKeys; // Whether `sStagedPanKeys` holds keys to apply
+#endif
 };
 
 } // namespace Cli

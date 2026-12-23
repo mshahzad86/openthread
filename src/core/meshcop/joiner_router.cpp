@@ -408,6 +408,24 @@ bool JoinerRouter::PeekPendingPanId(uint16_t &aPanId) const
     return mHasPendingPanId;
 }
 
+void JoinerRouter::HandlePanRemoved(uint16_t aPanId)
+{
+    if (mHasPendingPanId && (mPendingPanId == aPanId))
+    {
+        mHasPendingPanId = false;
+        mPendingOrigin   = kPendingNone;
+        LogMultiPan("Pending PAN 0x%04x dropped: removed", aPanId);
+    }
+
+    for (JoinerPanEntry &entry : mJoinerPans)
+    {
+        if (entry.mInUse && (entry.mPanId == aPanId))
+        {
+            entry.mInUse = false;
+        }
+    }
+}
+
 bool JoinerRouter::LookupPendingPanId(uint16_t &aPanId)
 {
     bool found = false;
@@ -523,10 +541,20 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(uint16_t aPanId)
 Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
 #endif
 {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Fix 3: no PSKc. It is network-wide (it authenticates a commissioner),
+    // and a stock joiner reads only the Network Key from JOIN_ENT.ntf
+    // (`Joiner::HandleTmf<kUriJoinerEntrust>()`).
+    static const Tlv::Type kTlvTypes[] = {
+        Tlv::kNetworkKey,      Tlv::kMeshLocalPrefix, Tlv::kExtendedPanId,  Tlv::kNetworkName,
+        Tlv::kActiveTimestamp, Tlv::kChannelMask,     Tlv::kSecurityPolicy,
+    };
+#else
     static const Tlv::Type kTlvTypes[] = {
         Tlv::kNetworkKey,      Tlv::kMeshLocalPrefix, Tlv::kExtendedPanId, Tlv::kNetworkName,
         Tlv::kActiveTimestamp, Tlv::kChannelMask,     Tlv::kPskc,          Tlv::kSecurityPolicy,
     };
+#endif
 
     Error          error   = kErrorNone;
     Coap::Message *message = nullptr;
@@ -569,8 +597,18 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
             NetworkKey networkKey;
 
             memcpy(networkKey.m8, assignment->mNetworkKey, NetworkKey::kSize);
-            SuccessOrExit(error = dataset.Write<NetworkKeyTlv>(networkKey));
+            error = dataset.Write<NetworkKeyTlv>(networkKey);
+            ClearAllBytes(networkKey);
+            SuccessOrExit(error);
             LogMultiPan("Entrust: using PAN 0x%04x / NetworkKey for joiner", assignment->mPanId);
+        }
+        else if (panId != Get<Mac::Mac>().GetPanId())
+        {
+            // Fix 3: fail closed. The joiner's PAN has no key here (for
+            // example it was removed during the join): never fall back to
+            // the router's own key.
+            LogWarn("Multi-PAN: no key for joiner PAN 0x%04x, entrust not sent", panId);
+            ExitNow(error = kErrorSecurity);
         }
     }
 #endif

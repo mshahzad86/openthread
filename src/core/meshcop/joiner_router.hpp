@@ -155,6 +155,14 @@ public:
      * @retval FALSE  The joiner is not in the table.
      */
     bool FindJoinerPan(const Mac::ExtAddress &aExtAddress, uint16_t &aPanId) const;
+
+    /**
+     * Forgets a PAN that was removed from the Multi-PAN PAN ID list (Fix 3): it is no longer pending for the next
+     * joiner, and no per-joiner entry points at it.
+     *
+     * @param[in] aPanId  The removed PAN ID.
+     */
+    void HandlePanRemoved(uint16_t aPanId);
 #endif
 
 private:

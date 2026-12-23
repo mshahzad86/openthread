@@ -46,6 +46,10 @@ namespace ot {
 namespace Cli {
 
 otOperationalDatasetTlvs Dataset::sDatasetTlvs;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+otPanKeyList Dataset::sStagedPanKeys;
+bool         Dataset::sHasStagedPanKeys = false;
+#endif
 
 const Dataset::ComponentMapper *Dataset::LookupMapper(const char *aName) const
 {
@@ -557,9 +561,11 @@ exit:
 
 otError Dataset::ParsePanKeys(Arg *&aArgs, otOperationalDataset &aDataset)
 {
-    // The PAN Key list does not fit in a Dataset, so it is given to
-    // the stack directly (it is not part of the Dataset TLVs; the
-    // stack saves it in its own settings entry).
+    // The PAN Key list does not fit in a Dataset (it is not part of the
+    // Dataset TLVs; the stack saves it in its own settings entry). Fix 3:
+    // it is staged here and given to the stack together with the PAN ID
+    // list at `dataset commit active`, so a PAN never runs with another
+    // PAN's key (keys pair with the PAN ID list by position).
 
     otError      error = OT_ERROR_NONE;
     otPanKeyList panKeys;
@@ -573,12 +579,20 @@ otError Dataset::ParsePanKeys(Arg *&aArgs, otOperationalDataset &aDataset)
         panKeys.mCount++;
     }
 
-    SuccessOrExit(error = otDatasetSetMultiPanKeys(GetInstancePtr(), &panKeys));
+    sStagedPanKeys    = panKeys;
+    sHasStagedPanKeys = true;
 
     aDataset.mPanKeys = panKeys;
 
 exit:
+    ClearAllBytes(panKeys);
     return error;
+}
+
+void Dataset::ClearStagedPanKeys(void)
+{
+    ClearAllBytes(sStagedPanKeys);
+    sHasStagedPanKeys = false;
 }
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
@@ -753,6 +767,11 @@ template <> otError Dataset::Process<Cmd("init")>(Arg aArgs[])
 {
     otError error = OT_ERROR_INVALID_ARGS;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // A new buffer starts without staged PAN keys (Fix 3).
+    ClearStagedPanKeys();
+#endif
+
     if (aArgs[0] == "active")
     {
         error = otDatasetGetActiveTlvs(GetInstancePtr(), &sDatasetTlvs);
@@ -893,6 +912,9 @@ template <> otError Dataset::Process<Cmd("clear")>(Arg aArgs[])
     OT_UNUSED_VARIABLE(aArgs);
 
     ClearAllBytes(sDatasetTlvs);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    ClearStagedPanKeys();
+#endif
     return OT_ERROR_NONE;
 }
 
@@ -913,7 +935,18 @@ template <> otError Dataset::Process<Cmd("commit")>(Arg aArgs[])
      */
     if (aArgs[0] == "active")
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Fix 3: PAN IDs and the staged PAN keys change together.
+        error = otDatasetSetActiveTlvsWithMultiPanKeys(GetInstancePtr(), &sDatasetTlvs,
+                                                       sHasStagedPanKeys ? &sStagedPanKeys : nullptr);
+
+        if (error == OT_ERROR_NONE)
+        {
+            ClearStagedPanKeys();
+        }
+#else
         error = otDatasetSetActiveTlvs(GetInstancePtr(), &sDatasetTlvs);
+#endif
     }
     /**
      * @cli dataset commit pending
@@ -928,9 +961,17 @@ template <> otError Dataset::Process<Cmd("commit")>(Arg aArgs[])
      */
     else if (aArgs[0] == "pending")
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Fix 3: PAN keys cannot be scheduled (they would apply now and the
+        // PAN ID list only at the delay's expiry).
+        VerifyOrExit(!sHasStagedPanKeys, error = OT_ERROR_INVALID_STATE);
+#endif
         error = otDatasetSetPendingTlvs(GetInstancePtr(), &sDatasetTlvs);
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+exit:
+#endif
     return error;
 }
 

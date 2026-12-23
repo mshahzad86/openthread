@@ -342,6 +342,16 @@ public:
     void RecordFinalizedJoinerChildAddress(const Mac::ExtAddress &aExtAddress, uint16_t aPanId);
 
     /**
+     * Handles a PAN removed from the Multi-PAN PAN ID list (Fix 3).
+     *
+     * Every joiner entry assigned to the PAN is removed (a revoked PAN is never handed out again), and the Multi-PAN
+     * state (group bindings) is saved, since the PAN's group binding was dropped.
+     *
+     * @param[in]  aPanId  The removed PAN ID.
+     */
+    void HandlePanRemoved(uint16_t aPanId);
+
+    /**
      * Maximum number of distinct PANs advertised in per-PAN Discovery Responses.
      */
     static constexpr uint8_t kMaxDiscoveryPans = 4;

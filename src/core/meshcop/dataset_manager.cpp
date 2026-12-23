@@ -317,6 +317,19 @@ Error DatasetManager::SaveLocal(const Dataset::Tlvs &aDatasetTlvs)
 
     SuccessOrExit(dataset.SetFrom(aDatasetTlvs));
     SuccessOrExit(dataset.ValidateTlvs());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Fix 3: PAN keys are not in the dataset and pair with PAN IDs by
+    // position, so the PAN ID list may change only with an Active commit
+    // that brings the keys (`otDatasetSetActiveTlvsWithMultiPanKeys()`).
+    // This covers Pending datasets (keys would pair with the new list only
+    // at expiry) and the plain Active API.
+    if (!Get<KeyManager>().HasSamePanIdList(dataset))
+    {
+        LogWarn("Multi-PAN: %s dataset refused, it changes the PAN ID list without keys",
+                IsActiveDataset() ? "active" : "pending");
+        ExitNow(error = kErrorInvalidState);
+    }
+#endif
     SaveLocal(dataset);
     error = kErrorNone;
 
@@ -522,10 +535,40 @@ exit:
     mTimer.Start(kSendSetDelay);
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+bool DatasetManager::IsFromPerPanChild(const Message &aMessage) const
+{
+    // Fix 3: the message came in a frame on a pool PAN, so it was decrypted
+    // with that PAN's key: only a device on that PAN (a per-PAN child) holds
+    // it. The message PAN is the frame's source PAN (`ThreadLinkInfo::SetFrom()`);
+    // single hop: every per-PAN child is a direct child of this router. A
+    // message sent to ourselves (PAN 0) or on the router's own PAN is not
+    // from a per-PAN child.
+
+    Mac::PanId rxPan = aMessage.GetPanId();
+
+    return (rxPan != Get<Mac::Mac>().GetPanId()) && Get<KeyManager>().IsPanIdInList(rxPan);
+}
+#endif
+
 void DatasetManager::HandleGet(const Coap::Msg &aMsg) const
 {
     Error          error    = kErrorNone;
-    Coap::Message *response = ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags);
+    Coap::Message *response = nullptr;
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Fix 3: a per-PAN child never reads the operational dataset (it would
+    // get the router's key, the PSKc and the PAN ID list). No response.
+    if (IsFromPerPanChild(aMsg.mMessage))
+    {
+        LogWarn("Multi-PAN: %s dataset get from per-PAN child %s (PAN 0x%04x) refused",
+                IsActiveDataset() ? "active" : "pending", aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString(),
+                aMsg.mMessage.GetPanId());
+        ExitNow();
+    }
+#endif
+
+    response = ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags);
 
     VerifyOrExit(response != nullptr);
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(*response, aMsg.mMessageInfo));

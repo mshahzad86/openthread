@@ -423,10 +423,37 @@ otError otDatasetSetActive(otInstance *aInstance, const otOperationalDataset *aD
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  * @param[in]  aPanKeys   A pointer to the PAN Key list.
  *
- * @retval OT_ERROR_NONE          Successfully set the PAN Key list.
- * @retval OT_ERROR_INVALID_ARGS  @p aPanKeys has more than `OT_MAX_PAN_KEYS` keys.
+ * Keys pair with PAN IDs by position, so only a re-key of the current list is accepted: the number of keys must equal
+ * the number of PAN IDs in the Active Dataset. To change the PAN ID list, use
+ * `otDatasetSetActiveTlvsWithMultiPanKeys()`, which changes PAN IDs and keys together.
+ *
+ * @retval OT_ERROR_NONE           Successfully set the PAN Key list.
+ * @retval OT_ERROR_INVALID_ARGS   @p aPanKeys has more than `OT_MAX_PAN_KEYS` keys.
+ * @retval OT_ERROR_INVALID_STATE  The number of keys differs from the number of PAN IDs.
  */
 otError otDatasetSetMultiPanKeys(otInstance *aInstance, const otPanKeyList *aPanKeys);
+
+/**
+ * Sets the Active Operational Dataset and, optionally, the Multi-PAN PAN Key list that pairs with its PAN ID list, in
+ * one step: PAN IDs and keys change together, so no PAN ever runs with another PAN's key.
+ *
+ * Without @p aPanKeys the PAN ID list of @p aDataset must equal the current one. The device must be leader or
+ * disabled (a device in either role applies the Active Dataset right away).
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aDataset   A pointer to the Active Operational Dataset (TLVs).
+ * @param[in]  aPanKeys   A pointer to the PAN Key list that pairs with the dataset's PAN ID list, or NULL to keep the
+ *                        current keys.
+ *
+ * @retval OT_ERROR_NONE           Successfully set the dataset (and keys).
+ * @retval OT_ERROR_INVALID_ARGS   The dataset is not valid, or the number of keys differs from the number of PAN IDs.
+ * @retval OT_ERROR_INVALID_STATE  Not leader or disabled, or the PAN ID list changes without keys.
+ */
+otError otDatasetSetActiveTlvsWithMultiPanKeys(otInstance                     *aInstance,
+                                               const otOperationalDatasetTlvs *aDataset,
+                                               const otPanKeyList             *aPanKeys);
 
 /**
  * Sets the Active Operational Dataset.

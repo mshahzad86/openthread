@@ -1030,6 +1030,17 @@ void Mle::HandleNotifierEvents(Events aEvents)
         }
     }
 
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Fix 3: rx-on children on pool PANs do not hear the multicast Data
+    // Response, so tell them of a dataset change directly. Only on dataset
+    // events: Network Data changes (every `commissioner joiner add`) do not
+    // trigger it.
+    if (aEvents.ContainsAny(kEventActiveDatasetChanged | kEventPendingDatasetChanged) && IsLeader())
+    {
+        ScheduleDatasetUpdateToPoolChildren();
+    }
+#endif
+
     if (aEvents.ContainsAny(kEventThreadRoleChanged | kEventThreadKeySeqCounterChanged))
     {
         // Store the settings on a key seq change, or when role changes and device

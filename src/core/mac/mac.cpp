@@ -514,6 +514,17 @@ bool Mac::FindPeerPanId(const ExtAddress &aExtAddress, PanId &aPanId) const
     return found;
 }
 
+void Mac::ForgetPeerPanId(PanId aPanId)
+{
+    for (PeerPanEntry &entry : mPeerPanEntries)
+    {
+        if (entry.mIsValid && (entry.mPanId == aPanId))
+        {
+            entry.mIsValid = false;
+        }
+    }
+}
+
 void Mac::RecordPeerPanId(const ExtAddress &aExtAddress, PanId aPanId)
 {
     PeerPanEntry *entry = nullptr;

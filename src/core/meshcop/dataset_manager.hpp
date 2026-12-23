@@ -230,6 +230,10 @@ private:
 
     using Type = Dataset::Type;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    bool IsFromPerPanChild(const Message &aMessage) const;
+#endif
+
     class TlvList : public Array<uint8_t, kMaxGetTypes>
     {
     public:

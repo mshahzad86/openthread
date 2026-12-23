@@ -67,7 +67,41 @@ otError otDatasetSetMultiPanKeys(otInstance *aInstance, const otPanKeyList *aPan
     Error error = kErrorNone;
 
     VerifyOrExit(aPanKeys->mCount <= OT_MAX_PAN_KEYS, error = kErrorInvalidArgs);
+    // Fix 3: keys pair with PAN IDs by position, so a key list for another
+    // PAN ID list would put PANs on each other's keys. Only a re-key of the
+    // current list is accepted here.
+    VerifyOrExit(aPanKeys->mCount == AsCoreType(aInstance).Get<KeyManager>().GetPanIdCount(),
+                 error = kErrorInvalidState);
     AsCoreType(aInstance).Get<KeyManager>().SetPanKeys(*aPanKeys);
+
+exit:
+    return error;
+}
+
+otError otDatasetSetActiveTlvsWithMultiPanKeys(otInstance                     *aInstance,
+                                               const otOperationalDatasetTlvs *aDataset,
+                                               const otPanKeyList             *aPanKeys)
+{
+    Instance        &instance = AsCoreType(aInstance);
+    Error            error;
+    MeshCoP::Dataset dataset;
+
+    AssertPointerIsNotNull(aDataset);
+
+    SuccessOrExit(error = dataset.SetFrom(*aDataset));
+    SuccessOrExit(error = dataset.ValidateTlvs());
+
+    // Loads the keys (not pushed yet), or refuses a PAN ID list change
+    // without keys. Applying the dataset (leader or disabled: `SaveLocal()`
+    // -> `Restore()` -> `ApplyConfiguration()` -> `SetPanIds()`) then pushes
+    // PAN IDs and keys once, consistently.
+    SuccessOrExit(error = instance.Get<KeyManager>().PreparePanKeysForCommit(dataset, aPanKeys));
+    instance.Get<MeshCoP::ActiveDatasetManager>().SaveLocal(dataset);
+
+    if (aPanKeys != nullptr)
+    {
+        instance.Get<KeyManager>().SavePanKeys();
+    }
 
 exit:
     return error;

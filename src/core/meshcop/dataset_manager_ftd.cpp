@@ -135,6 +135,17 @@ Error DatasetManager::ProcessSetOrReplaceRequest(MgmtCommand          aCommand,
 
     SuccessOrExit(error = aInfo.mDataset.WriteTlvsFrom(dataset));
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Fix 3: MGMT_ACTIVE/PENDING_SET/REPLACE cannot carry PAN keys, so it may
+    // not change the PAN ID list (keys pair with it by position; a full
+    // dataset without the list would also remove every PAN).
+    if (!Get<KeyManager>().HasSamePanIdList(aInfo.mDataset))
+    {
+        LogWarn("Multi-PAN: dataset set refused, it changes the PAN ID list");
+        ExitNow(error = kErrorInvalidArgs);
+    }
+#endif
+
     // Check and update the Delay Timer TLV value if present.
 
     if (aInfo.mDataset.Read<DelayTimerTlv>(delayTimer) == kErrorNone)
@@ -163,6 +174,17 @@ Error DatasetManager::HandleSetOrReplace(MgmtCommand aCommand, const Coap::Msg &
     RequestInfo     info;
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader());
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Fix 3: a per-PAN child never changes the operational dataset (channel,
+    // keys, PAN list) of the router and so of every other virtual network.
+    if (IsFromPerPanChild(aMsg.mMessage))
+    {
+        LogWarn("Multi-PAN: dataset set from per-PAN child %s (PAN 0x%04x) refused",
+                aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString(), aMsg.mMessage.GetPanId());
+        ExitNow();
+    }
+#endif
 
     SuccessOrExit(ProcessSetOrReplaceRequest(aCommand, aMsg.mMessage, info));
 
