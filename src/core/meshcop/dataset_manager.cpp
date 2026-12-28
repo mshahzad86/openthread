@@ -543,11 +543,10 @@ bool DatasetManager::IsFromPerPanChild(const Message &aMessage) const
     // it. The message PAN is the frame's source PAN (`ThreadLinkInfo::SetFrom()`);
     // single hop: every per-PAN child is a direct child of this router. A
     // message sent to ourselves (PAN 0) or on the router's own PAN is not
-    // from a per-PAN child.
+    // from a per-PAN child. Shared with the leader/joiner-router control-plane
+    // guards via `KeyManager::IsRxPanFromPerPanChild()`.
 
-    Mac::PanId rxPan = aMessage.GetPanId();
-
-    return (rxPan != Get<Mac::Mac>().GetPanId()) && Get<KeyManager>().IsPanIdInList(rxPan);
+    return Get<KeyManager>().IsRxPanFromPerPanChild(aMessage.GetPanId());
 }
 #endif
 

@@ -705,6 +705,14 @@ bool KeyManager::IsPanIdInList(Mac::PanId aPanId) const
     return found;
 }
 
+bool KeyManager::IsRxPanFromPerPanChild(Mac::PanId aRxPanId) const
+{
+    // The frame was decrypted with this PAN's key, so only a device on that PAN (a per-PAN child;
+    // single hop to this router) could have sent it. A frame on the router's own PAN, or a loopback
+    // (PAN 0), is not from a per-PAN child.
+    return (aRxPanId != Get<Mac::Mac>().GetPanId()) && IsPanIdInList(aRxPanId);
+}
+
 const Mle::KeyMaterial *KeyManager::GetMleKeyForPanId(Mac::PanId aPanId) const
 {
     const Mle::KeyMaterial *key = nullptr;

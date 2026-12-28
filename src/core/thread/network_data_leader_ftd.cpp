@@ -289,6 +289,14 @@ template <> void Leader::HandleTmf<kUriCommissionerSet>(Coap::Msg &aMsg)
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader() && !mWaitingForNetDataSync);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // PAN isolation: a per-PAN child must not write network-wide commissioning data. Refuse
+    // (response stays kReject).
+    VerifyOrExit(!Get<KeyManager>().IsRxPanFromPerPanChild(aMsg.mMessage.GetPanId()),
+                 LogWarn("Multi-PAN: CommissionerSet from per-PAN child (PAN 0x%04x) refused",
+                         aMsg.mMessage.GetPanId()));
+#endif
+
     // Validate that there is no Border Agent Locator TLV. This also
     // validates that all included TLVs are properly formatted.
 
@@ -325,6 +333,12 @@ template <> void Leader::HandleTmf<kUriCommissionerGet>(Coap::Msg &aMsg)
     Coap::Message *response = nullptr;
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader() && !mWaitingForNetDataSync, error = kErrorInvalidState);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // PAN isolation: a per-PAN child must not read network-wide commissioning data.
+    VerifyOrExit(!Get<KeyManager>().IsRxPanFromPerPanChild(aMsg.mMessage.GetPanId()),
+                 error = kErrorInvalidState);
+#endif
 
     response = ProcessCommissionerGetRequest(aMsg.mMessage);
     VerifyOrExit(response != nullptr, error = kErrorParse);
