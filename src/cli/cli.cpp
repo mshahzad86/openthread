@@ -5181,6 +5181,183 @@ template <> otError Interpreter::Process<Cmd("panid")>(Arg aArgs[])
     return error;
 }
 
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
+static otError ParsePanLinkNetwork(otInstance *aInstance, Utils::Arg *&aArgs, otPanId &aPanId)
+{
+    // A network is `main`, a PAN ID, or `group` followed by a Group ID.
+
+    otError error = OT_ERROR_NONE;
+
+    if (aArgs[0] == "main")
+    {
+        aPanId = otLinkGetPanId(aInstance);
+        aArgs++;
+    }
+#if OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
+    else if (aArgs[0] == "group")
+    {
+        uint8_t groupId;
+
+        SuccessOrExit(error = aArgs[1].ParseAsUint8(groupId));
+        SuccessOrExit(error = otCommissionerGetGroupPanId(aInstance, groupId, &aPanId));
+        aArgs += 2;
+    }
+#endif
+    else
+    {
+        SuccessOrExit(error = aArgs[0].ParseAsUint16(aPanId));
+        aArgs++;
+    }
+
+exit:
+    return error;
+}
+
+template <> otError Interpreter::Process<Cmd("panlink")>(Arg aArgs[])
+{
+    otError error = OT_ERROR_NONE;
+    otPanId panIdA;
+    otPanId panIdB;
+
+    /**
+     * @cli panlink
+     * @code
+     * panlink
+     * main 0x1003
+     * 0x1001 0x1002
+     * Done
+     * @endcode
+     * @par
+     * Lists the links between the networks of a Multi-PAN router, one link per line. A network is shown by its PAN
+     * ID. The router's own PAN (the main network) is shown as `main`.
+     * @par
+     * Two different networks exchange traffic through the router only if a link exists between them.
+     * @sa otThreadGetNextPanLink
+     */
+    if (aArgs[0].IsEmpty())
+    {
+        otPanLinkIterator iterator = OT_PAN_LINK_ITERATOR_INIT;
+        otPanId           ownPanId = otLinkGetPanId(GetInstancePtr());
+
+        while (otThreadGetNextPanLink(GetInstancePtr(), &iterator, &panIdA, &panIdB) == OT_ERROR_NONE)
+        {
+            if (panIdA == ownPanId)
+            {
+                OutputLine("main 0x%04x", panIdB);
+            }
+            else
+            {
+                OutputLine("0x%04x 0x%04x", panIdA, panIdB);
+            }
+        }
+    }
+    /**
+     * @cli panlink add
+     * @code
+     * panlink add 0x1001 0x1002
+     * Done
+     * @endcode
+     * @code
+     * panlink add main group 5
+     * Done
+     * @endcode
+     * @cparam panlink add @ca{network} @ca{network}
+     *   * `network`: `main` for the router's own PAN, a PAN ID, or `group` followed by a Group ID.
+     * @par
+     * Adds a two-way link between two networks.
+     * @sa otThreadAddPanLink
+     */
+    else if (aArgs[0] == "add")
+    {
+        aArgs++;
+        SuccessOrExit(error = ParsePanLinkNetwork(GetInstancePtr(), aArgs, panIdA));
+        SuccessOrExit(error = ParsePanLinkNetwork(GetInstancePtr(), aArgs, panIdB));
+        VerifyOrExit(aArgs[0].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+        error = otThreadAddPanLink(GetInstancePtr(), panIdA, panIdB);
+    }
+    /**
+     * @cli panlink remove
+     * @code
+     * panlink remove 0x1001 0x1002
+     * Done
+     * @endcode
+     * @cparam panlink remove @ca{network} @ca{network}
+     *   * `network`: `main` for the router's own PAN, a PAN ID, or `group` followed by a Group ID.
+     * @par
+     * Removes the link between two networks.
+     * @sa otThreadRemovePanLink
+     */
+    else if (aArgs[0] == "remove")
+    {
+        aArgs++;
+        SuccessOrExit(error = ParsePanLinkNetwork(GetInstancePtr(), aArgs, panIdA));
+        SuccessOrExit(error = ParsePanLinkNetwork(GetInstancePtr(), aArgs, panIdB));
+        VerifyOrExit(aArgs[0].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+        error = otThreadRemovePanLink(GetInstancePtr(), panIdA, panIdB);
+    }
+    /**
+     * @cli panlink clear
+     * @code
+     * panlink clear
+     * Done
+     * @endcode
+     * @par
+     * Removes all links.
+     * @sa otThreadClearPanLinks
+     */
+    else if (aArgs[0] == "clear")
+    {
+        VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+        otThreadClearPanLinks(GetInstancePtr());
+    }
+    /**
+     * @cli panlink refused
+     * @code
+     * panlink refused
+     * 12
+     * Done
+     * @endcode
+     * @par
+     * Gets the number of packets the router refused to forward because their two networks are not linked.
+     * @sa otThreadGetPanLinkRefusedCount
+     */
+    else if (aArgs[0] == "refused")
+    {
+        if (aArgs[1].IsEmpty())
+        {
+            OutputLine("%lu", ToUlong(otThreadGetPanLinkRefusedCount(GetInstancePtr())));
+        }
+        /**
+         * @cli panlink refused reset
+         * @code
+         * panlink refused reset
+         * Done
+         * @endcode
+         * @par
+         * Resets the number of refused packets to zero.
+         * @sa otThreadResetPanLinkRefusedCount
+         */
+        else if ((aArgs[1] == "reset") && aArgs[2].IsEmpty())
+        {
+            otThreadResetPanLinkRefusedCount(GetInstancePtr());
+        }
+        else
+        {
+            error = OT_ERROR_INVALID_ARGS;
+        }
+    }
+    else
+    {
+        error = OT_ERROR_INVALID_ARGS;
+    }
+
+exit:
+    return error;
+}
+
+#endif // OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 template <> otError Interpreter::Process<Cmd("parent")>(Arg aArgs[])
 {
     otError error = OT_ERROR_NONE;
@@ -8625,6 +8802,9 @@ otError Interpreter::ProcessCommand(Arg aArgs[])
         CmdEntry("nexthop"),
 #endif
         CmdEntry("panid"),
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        CmdEntry("panlink"),
+#endif
         CmdEntry("parent"),
 #if OPENTHREAD_FTD
         CmdEntry("parentpriority"),

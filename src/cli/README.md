@@ -90,6 +90,7 @@ Done
 - [networktime](#networktime)
 - [nexthop](#nexthop)
 - [panid](#panid)
+- [panlink](#panlink)
 - [parent](#parent)
 - [parentpriority](#parentpriority)
 - [partitionid](#partitionid)
@@ -3319,6 +3320,75 @@ Set the IEEE 802.15.4 PAN ID value.
 
 ```bash
 > panid 0xdead
+Done
+```
+
+### panlink
+
+Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE` on an FTD.
+
+A Multi-PAN router serves several networks: its own PAN (the main network) and the PANs of the PAN ID list. Two different networks exchange traffic through the router only if a link exists between them. A link is two-way. Traffic inside one network and traffic between a device and the router itself need no link.
+
+In the commands below, a `network` is one of:
+
+- `main`: the router's own PAN.
+- A PAN ID, e.g. `0x1001`.
+- `group <groupid>`: the PAN bound to a group (see `commissioner group`).
+
+List the links, one per line.
+
+```bash
+> panlink
+main 0x1003
+0x1001 0x1002
+Done
+```
+
+### panlink add \<network\> \<network\>
+
+Add a link between two networks. The links are kept across restarts. All links of a network are deleted when its PAN is removed from the PAN ID list, when its group is deleted, and when the PAN is handed to a new device or group.
+
+```bash
+> panlink add 0x1001 0x1002
+Done
+> panlink add main group 5
+Done
+```
+
+### panlink remove \<network\> \<network\>
+
+Remove the link between two networks.
+
+```bash
+> panlink remove 0x1001 0x1002
+Done
+```
+
+### panlink clear
+
+Remove all links.
+
+```bash
+> panlink clear
+Done
+```
+
+### panlink refused
+
+Get the number of packets the router refused to forward because their two networks are not linked.
+
+```bash
+> panlink refused
+12
+Done
+```
+
+### panlink refused reset
+
+Reset the number of refused packets to zero.
+
+```bash
+> panlink refused reset
 Done
 ```
 
