@@ -758,6 +758,8 @@ openthread_core_files = [
   "thread/network_data_types.cpp",
   "thread/network_data_types.hpp",
   "thread/pan_id_assignment.hpp",
+  "thread/pan_link_table.cpp",
+  "thread/pan_link_table.hpp",
   "thread/panid_query_server.cpp",
   "thread/panid_query_server.hpp",
   "thread/radio_selector.cpp",

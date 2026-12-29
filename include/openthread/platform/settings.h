@@ -78,6 +78,7 @@ enum
     OT_SETTINGS_KEY_TCAT_COMMR_CERT      = 0x0012, ///< TCAT Commissioner certificate
     OT_SETTINGS_KEY_MULTIPAN_STATE       = 0x0013, ///< Multi-PAN group registry and group-to-PAN bindings.
     OT_SETTINGS_KEY_MULTIPAN_KEYS        = 0x0014, ///< Multi-PAN PAN Key list (security sensitive).
+    OT_SETTINGS_KEY_MULTIPAN_LINKS       = 0x0015, ///< Multi-PAN links between networks.
 
     // Deprecated and reserved key values:
     //

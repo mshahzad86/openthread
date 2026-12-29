@@ -141,6 +141,7 @@
 #include "thread/network_data_notifier.hpp"
 #include "thread/network_data_publisher.hpp"
 #include "thread/network_data_service.hpp"
+#include "thread/pan_link_table.hpp"
 #include "thread/panid_query_server.hpp"
 #include "thread/radio_selector.hpp"
 #include "thread/thread_netif.hpp"
@@ -692,6 +693,10 @@ private:
     Mle::DiscoverScanner           mDiscoverScanner;
     AddressResolver                mAddressResolver;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    PanLinkTable mPanLinkTable;
+#endif
+
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     RadioSelector mRadioSelector;
 #endif
@@ -996,6 +1001,10 @@ template <> inline Mac::Filter &Instance::Get(void) { return mMac.mFilter; }
 template <> inline Lowpan::Lowpan &Instance::Get(void) { return mLowpan; }
 
 template <> inline KeyManager &Instance::Get(void) { return mKeyManager; }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+template <> inline PanLinkTable &Instance::Get(void) { return mPanLinkTable; }
+#endif
 
 template <> inline Ip6::Filter &Instance::Get(void) { return mIp6Filter; }
 

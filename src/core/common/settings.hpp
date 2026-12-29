@@ -122,11 +122,12 @@ public:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         kKeyMultiPanState = OT_SETTINGS_KEY_MULTIPAN_STATE,
         kKeyMultiPanKeys  = OT_SETTINGS_KEY_MULTIPAN_KEYS,
+        kKeyMultiPanLinks = OT_SETTINGS_KEY_MULTIPAN_LINKS,
 #endif
     };
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    static constexpr Key kLastKey = kKeyMultiPanKeys; ///< The last (numerically) enumerator value in `Key`.
+    static constexpr Key kLastKey = kKeyMultiPanLinks; ///< The last (numerically) enumerator value in `Key`.
 #else
     static constexpr Key kLastKey = kKeyTcatCommrCert; ///< The last (numerically) enumerator value in `Key`.
 #endif

@@ -270,6 +270,7 @@ set(COMMON_SOURCES
     thread/network_data_service.cpp
     thread/network_data_tlvs.cpp
     thread/network_data_types.cpp
+    thread/pan_link_table.cpp
     thread/panid_query_server.cpp
     thread/radio_selector.cpp
     thread/router.cpp

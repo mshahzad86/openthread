@@ -157,9 +157,11 @@ const char *SettingsBase::KeyToString(Key aKey)
     _(kKeyTcatCommrCert, "TcatCommrCert")
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-#define KeyMapList(_) CoreKeyMapList(_) _(kKeyMultiPanState, "MultiPanState") _(kKeyMultiPanKeys, "MultiPanKeys")
+#define KeyMapList(_)                                                                           \
+    CoreKeyMapList(_) _(kKeyMultiPanState, "MultiPanState") _(kKeyMultiPanKeys, "MultiPanKeys") \
+        _(kKeyMultiPanLinks, "MultiPanLinks")
 
-    static_assert(kLastKey == kKeyMultiPanKeys, "kLastKey is not valid");
+    static_assert(kLastKey == kKeyMultiPanLinks, "kLastKey is not valid");
 #else
 #define KeyMapList(_) CoreKeyMapList(_)
 

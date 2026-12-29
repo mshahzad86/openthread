@@ -158,6 +158,9 @@ Instance::Instance(void)
     , mMle(*this)
     , mDiscoverScanner(*this)
     , mAddressResolver(*this)
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    , mPanLinkTable(*this)
+#endif
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     , mRadioSelector(*this)
 #endif
@@ -481,6 +484,11 @@ void Instance::AfterInit(void)
     Get<KeyManager>().RestoreGroupBindings();
 #endif
     Get<KeyManager>().RestorePanKeys();
+#if OPENTHREAD_FTD
+    // The links are stored with the PAN IDs they belong to and are
+    // placed by PAN ID, so they need the restored PAN ID list.
+    Get<PanLinkTable>().Restore();
+#endif
 #endif
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
