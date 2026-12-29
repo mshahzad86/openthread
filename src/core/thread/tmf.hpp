@@ -265,6 +265,9 @@ private:
     bool         HandleResource(const char *aUriPath, Msg &aMsg);
     static Error Filter(void *aContext, const Msg &aRxMsg);
     Error        Filter(const Msg &aRxMsg) const;
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    bool IsRefusedFromPoolNetwork(Uri aUri, const Msg &aMsg) const;
+#endif
 };
 
 #if OPENTHREAD_CONFIG_SECURE_TRANSPORT_ENABLE

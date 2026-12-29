@@ -360,6 +360,13 @@ private:
 
     template <Uri kUri> void HandleTmf(Coap::Msg &aMsg);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    bool IsNotificationAllowed(Mac::PanId          aOriginPanId,
+                               const Ip6::Address &aTarget,
+                               uint16_t            aRloc16,
+                               uint16_t            aCachedRloc16) const;
+#endif
+
 #if OPENTHREAD_FTD
 
     static void HandleIcmpReceive(void                *aContext,

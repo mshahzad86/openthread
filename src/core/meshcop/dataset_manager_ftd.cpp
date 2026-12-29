@@ -175,17 +175,6 @@ Error DatasetManager::HandleSetOrReplace(MgmtCommand aCommand, const Coap::Msg &
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader());
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // Fix 3: a per-PAN child never changes the operational dataset (channel,
-    // keys, PAN list) of the router and so of every other virtual network.
-    if (IsFromPerPanChild(aMsg.mMessage))
-    {
-        LogWarn("Multi-PAN: dataset set from per-PAN child %s (PAN 0x%04x) refused",
-                aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString(), aMsg.mMessage.GetPanId());
-        ExitNow();
-    }
-#endif
-
     SuccessOrExit(ProcessSetOrReplaceRequest(aCommand, aMsg.mMessage, info));
 
     if (IsActiveDataset() && info.mAffectsConnectivity)

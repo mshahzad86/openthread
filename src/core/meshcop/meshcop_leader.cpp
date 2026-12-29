@@ -59,14 +59,6 @@ template <> void Leader::HandleTmf<kUriLeaderPetition>(Coap::Msg &aMsg)
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader());
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // PAN isolation: a per-PAN child must never become commissioner; its petition would seize
-    // commissioning for every PAN and evict the real commissioner. Refuse (response stays kReject).
-    VerifyOrExit(!Get<KeyManager>().IsRxPanFromPerPanChild(aMsg.mMessage.GetPanId()),
-                 LogWarn("Multi-PAN: LeaderPetition from per-PAN child (PAN 0x%04x) refused",
-                         aMsg.mMessage.GetPanId()));
-#endif
-
     VerifyOrExit(Get<Mle::Mle>().IsRoutingLocator(aMsg.mMessageInfo.GetPeerAddr()));
 
     SuccessOrExit(Tlv::Find<CommissionerIdTlv>(aMsg.mMessage, commissionerId));
@@ -127,14 +119,6 @@ template <> void Leader::HandleTmf<kUriLeaderKeepAlive>(Coap::Msg &aMsg)
     LogInfo("Received %s", UriToString<kUriLeaderKeepAlive>());
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader());
-
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // PAN isolation: a per-PAN child must never drive a commissioner session. Defense in depth: with
-    // the petition refused it has no session, but drop its keep-alive outright and send no response.
-    VerifyOrExit(!Get<KeyManager>().IsRxPanFromPerPanChild(aMsg.mMessage.GetPanId()),
-                 LogWarn("Multi-PAN: LeaderKeepAlive from per-PAN child (PAN 0x%04x) refused",
-                         aMsg.mMessage.GetPanId()));
-#endif
 
     SuccessOrExit(Tlv::Find<StateTlv>(aMsg.mMessage, state));
 

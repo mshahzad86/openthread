@@ -647,22 +647,6 @@ public:
     bool IsPanIdInList(Mac::PanId aPanId) const;
 
     /**
-     * Indicates whether a frame received on @p aRxPanId was sent by a per-PAN child.
-     *
-     * The frame was decrypted with @p aRxPanId's key, so only a device on that PAN holds it; every
-     * per-PAN child is a direct child of this router. This is the authenticated trust domain of the
-     * sender, used to refuse network-wide control operations (leader petition/keep-alive,
-     * commissioner get/set, relay transmit) that arrive from a per-PAN child. A frame on the
-     * router's own PAN, or a loopback (PAN 0), is not from a per-PAN child.
-     *
-     * @param[in] aRxPanId  The PAN ID the frame was received (decrypted) on.
-     *
-     * @retval TRUE   The frame came from a per-PAN child.
-     * @retval FALSE  It did not.
-     */
-    bool IsRxPanFromPerPanChild(Mac::PanId aRxPanId) const;
-
-    /**
      * Gets the current MLE key for a PAN.
      *
      * The router's own PAN uses the current MLE key (`GetCurrentMleKey()`).

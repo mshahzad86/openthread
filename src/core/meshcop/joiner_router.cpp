@@ -178,17 +178,6 @@ template <> void JoinerRouter::HandleTmf<kUriRelayTx>(Coap::Msg &aMsg)
 
     LogInfo("Received %s", UriToString<kUriRelayTx>());
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // PAN isolation: only the commissioner (on the router's own PAN) relays to a joiner. A per-PAN
-    // child sending RelayTx could make the router entrust a joiner with a key it chose, leaking the
-    // main or another PAN's Network Key. Drop it.
-    if (Get<KeyManager>().IsRxPanFromPerPanChild(aMsg.mMessage.GetPanId()))
-    {
-        LogWarn("Multi-PAN: RelayTx from per-PAN child (PAN 0x%04x) refused", aMsg.mMessage.GetPanId());
-        ExitNow(error = kErrorDrop);
-    }
-#endif
-
     SuccessOrExit(error = Tlv::Find<JoinerUdpPortTlv>(aMsg.mMessage, joinerPort));
     SuccessOrExit(error = Tlv::Find<JoinerIidTlv>(aMsg.mMessage, joinerIid));
 

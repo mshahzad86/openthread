@@ -38,6 +38,10 @@
 namespace ot {
 namespace Tmf {
 
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+RegisterLogModule("Tmf");
+#endif
+
 //----------------------------------------------------------------------------------------------------------------------
 // Agent
 
@@ -71,6 +75,10 @@ bool Agent::HandleResource(const char *aUriPath, Msg &aMsg)
 {
     bool didHandle = true;
     Uri  uri       = UriFromPath(aUriPath);
+
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    VerifyOrExit(!IsRefusedFromPoolNetwork(uri, aMsg));
+#endif
 
     if ((uri != kUriUnknown) && !aMsg.IsPostRequest())
     {
@@ -161,6 +169,63 @@ bool Agent::HandleResource(const char *aUriPath, Msg &aMsg)
 exit:
     return didHandle;
 }
+
+#if OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+bool Agent::IsRefusedFromPoolNetwork(Uri aUri, const Msg &aMsg) const
+{
+    // Multi-PAN: the one place where the TMF requests of the devices
+    // on the pool PANs are refused.
+    //
+    // TMF trusts every holder of a network key, because stock Thread
+    // has one key. A Multi-PAN router holds one key per network and
+    // runs the leader, the commissioner and the joiner router for all
+    // of them, so a request from a pool network could act on every
+    // network: take the commissioner role, read or change the
+    // datasets, add network data, take a router ID, read the child
+    // table. A device on a pool PAN is a child and needs none of this:
+    // it gets its dataset and the network data over MLE.
+    //
+    // The sender's network is the PAN of its child entry
+    // (`Message::GetOriginPanId()`), not the PAN ID written in its
+    // frames. Requests of the router itself (origin zero) and of the
+    // main network pass.
+    //
+    // Two requests of a pool network are not refused here. Both
+    // belong to address resolution and are checked where they are
+    // handled (`AddressResolver`):
+    //  - Address Query: answered only if the network of the asker is
+    //    the network of the target or is linked to it;
+    //  - Address Notification: the answer of a full Thread device
+    //    child to an Address Query of this router. Such a child
+    //    registers no addresses, so this is the only way the router
+    //    learns where its address is.
+    //
+    // A refused request is dropped and gets no response of any kind,
+    // whatever its URI, known or not.
+
+    bool       isRefused = false;
+    Mac::PanId originPan = aMsg.mMessage.GetOriginPanId();
+
+    VerifyOrExit((originPan != 0) && (originPan != Get<Mac::Mac>().GetPanId()));
+
+    switch (aUri)
+    {
+    case kUriAddressQuery:
+    case kUriAddressNotify:
+        ExitNow();
+    default:
+        break;
+    }
+
+    isRefused = true;
+
+    LogWarn("Multi-PAN: TMF request %s from PAN 0x%04x refused", (aUri != kUriUnknown) ? PathForUri(aUri) : "(unknown)",
+            originPan);
+
+exit:
+    return isRefused;
+}
+#endif // OPENTHREAD_FTD && OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 Error Agent::Filter(void *aContext, const Msg &aRxMsg) { return static_cast<Agent *>(aContext)->Filter(aRxMsg); }
 

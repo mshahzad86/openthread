@@ -663,6 +663,10 @@ template <> void AddressResolver::HandleTmf<kUriAddressNotify>(Coap::Msg &aMsg)
     entry = FindCacheEntry(target, list, prev);
     VerifyOrExit(entry != nullptr);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    VerifyOrExit(IsNotificationAllowed(aMsg.mMessage.GetOriginPanId(), target, rloc16, entry->GetRloc16()));
+#endif
+
     if ((list == &mCachedList) && entry->IsLastTransactionTimeValid())
     {
         // Receiving multiple Address Notification for an EID from
@@ -700,6 +704,61 @@ template <> void AddressResolver::HandleTmf<kUriAddressNotify>(Coap::Msg &aMsg)
 exit:
     return;
 }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+bool AddressResolver::IsNotificationAllowed(Mac::PanId          aOriginPanId,
+                                            const Ip6::Address &aTarget,
+                                            uint16_t            aRloc16,
+                                            uint16_t            aCachedRloc16) const
+{
+    // Multi-PAN: decides whether an Address Notification that says
+    // "`aTarget` is at `aRloc16`" is taken from a device of the
+    // network `aOriginPanId`. One from this router itself or from the
+    // main network is taken as in stock Thread.
+    //
+    // The TMF guard lets the notifications of the pool networks
+    // through, because a full Thread device child registers no
+    // addresses: its answer to an Address Query is the only way this
+    // router learns where its address is. Such a device may only say
+    // where a device of its own network is, and may not claim an
+    // address that this router or a device of another network holds.
+
+    bool         isAllowed = true;
+    Mac::PanId   ownPanId  = Get<Mac::Mac>().GetPanId();
+    const Child *child;
+
+    VerifyOrExit((aOriginPanId != 0) && (aOriginPanId != ownPanId));
+
+    isAllowed = false;
+
+    // The RLOC16 it names is a child on the sender's network.
+    child = Get<ChildTable>().FindChild(aRloc16, Child::kInStateValid);
+    VerifyOrExit((child != nullptr) && (child->GetPanIdOr(ownPanId) == aOriginPanId));
+
+    // The address is not one of this router.
+    VerifyOrExit(!Get<ThreadNetif>().HasUnicastAddress(aTarget));
+
+    // The address is not already known at a child of another network.
+    child = Get<ChildTable>().FindChild(aCachedRloc16, Child::kInStateValid);
+    VerifyOrExit((child == nullptr) || (child->GetPanIdOr(ownPanId) == aOriginPanId));
+
+    for (const Child &other : Get<ChildTable>().Iterate(Child::kInStateValid))
+    {
+        VerifyOrExit((other.GetPanIdOr(ownPanId) == aOriginPanId) || !other.HasIp6Address(aTarget));
+    }
+
+    isAllowed = true;
+
+exit:
+    if (!isAllowed)
+    {
+        LogWarn("Multi-PAN: %s from PAN 0x%04x for %s to 0x%04x refused", UriToString<kUriAddressNotify>(),
+                aOriginPanId, aTarget.ToString().AsCString(), aRloc16);
+    }
+
+    return isAllowed;
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 void AddressResolver::SendAddressError(const Ip6::Address             &aTarget,
                                        const Ip6::InterfaceIdentifier &aMeshLocalIid,

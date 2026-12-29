@@ -535,37 +535,10 @@ exit:
     mTimer.Start(kSendSetDelay);
 }
 
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-bool DatasetManager::IsFromPerPanChild(const Message &aMessage) const
-{
-    // Fix 3: the message came in a frame on a pool PAN, so it was decrypted
-    // with that PAN's key: only a device on that PAN (a per-PAN child) holds
-    // it. The message PAN is the frame's source PAN (`ThreadLinkInfo::SetFrom()`);
-    // single hop: every per-PAN child is a direct child of this router. A
-    // message sent to ourselves (PAN 0) or on the router's own PAN is not
-    // from a per-PAN child. Shared with the leader/joiner-router control-plane
-    // guards via `KeyManager::IsRxPanFromPerPanChild()`.
-
-    return Get<KeyManager>().IsRxPanFromPerPanChild(aMessage.GetPanId());
-}
-#endif
-
 void DatasetManager::HandleGet(const Coap::Msg &aMsg) const
 {
     Error          error    = kErrorNone;
     Coap::Message *response = nullptr;
-
-#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
-    // Fix 3: a per-PAN child never reads the operational dataset (it would
-    // get the router's key, the PSKc and the PAN ID list). No response.
-    if (IsFromPerPanChild(aMsg.mMessage))
-    {
-        LogWarn("Multi-PAN: %s dataset get from per-PAN child %s (PAN 0x%04x) refused",
-                IsActiveDataset() ? "active" : "pending", aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString(),
-                aMsg.mMessage.GetPanId());
-        ExitNow();
-    }
-#endif
 
     response = ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags);
 
