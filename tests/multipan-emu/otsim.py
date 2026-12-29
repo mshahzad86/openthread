@@ -184,6 +184,19 @@ class Node:
         return who
 
 
+    # -- one-way UDP (tells which direction of a pair is open, which a ping cannot) ---------------------------
+    def udp_listen(self, port=5000):
+        self.cmd("udp open")
+        self.need(f"udp bind :: {port}")
+
+    def udp_send(self, addr, token, port=5000):
+        return self.cmd(f"udp send {addr} {port} {token}").ok
+
+    def got(self, token, since=0):
+        """True if this node printed a received UDP datagram whose payload is `token`."""
+        return bool(self.grep(rf"\d+ bytes from [0-9a-f:]+ \d+ {re.escape(token)}$", since))
+
+
 MAIN_KEY = "08778493b42883d13fdde9dfb8c9f798"
 MAIN_PAN = 0x1D2C
 MLP = "fdcc:b414:f782:b61a"
@@ -296,6 +309,53 @@ class Net:
         node.need("thread start")
         return node.wait_state(("child",), 60) == "child"
 
+    def attach_main(self, node, mode="rn", budget=60):
+        """Attach a device to the router's own PAN (the main network) with a pre-configured dataset, no joining."""
+        for line in ("dataset clear", "dataset channel 25", f"dataset panid 0x{MAIN_PAN:04x}",
+                     "dataset extpanid 83d5daaaff70a205", f"dataset networkkey {MAIN_KEY}",
+                     f"dataset meshlocalprefix {MLP}::", "dataset networkname multipan", "dataset commit active",
+                     f"mode {mode}", "ifconfig up", "thread start"):
+            node.need(line)
+        return node.wait_state(("child",), budget) == "child"
+
+    def links(self):
+        """The router's links as a set of frozensets of network names ('main' or '0x1001')."""
+        return {frozenset(line.split()) for line in self.router.need("panlink")}
+
+    def refused(self):
+        return int(self.router.get("panlink refused"))
+
+    def udp_reach(self, src, addr, listeners, wait=1.5, port=5000):
+        """Send one UDP datagram from `src` to `addr`; return the names of the `listeners` that received it."""
+        self._token = getattr(self, "_token", 0) + 1
+        token = f"tok{self._token:05d}"
+        marks = {name: node.mark() for name, node in listeners.items()}
+        src.udp_send(addr, token, port)
+        time.sleep(wait)
+        return sorted(name for name, node in listeners.items() if node.got(token, marks[name]))
+
+    def udp_matrix(self, pairs, addr, listeners, wait=3.0, port=5000):
+        """Send one datagram for each (src name, dst name) pair; return {(src, dst): [listeners that received it]}.
+
+        Every datagram has its own payload, so a datagram that reaches the wrong device is seen too.
+        """
+        result = {}
+        by_src = {}
+        for src, dst in pairs:
+            by_src.setdefault(src, []).append(dst)
+        for src, dsts in by_src.items():
+            marks = {name: node.mark() for name, node in listeners.items()}
+            tokens = {}
+            for dst in dsts:
+                self._token = getattr(self, "_token", 0) + 1
+                tokens[dst] = f"tok{self._token:05d}"
+                listeners[src].udp_send(addr[dst], tokens[dst], port)
+                time.sleep(0.15)
+            time.sleep(wait)
+            for dst in dsts:
+                result[(src, dst)] = sorted(n for n, node in listeners.items() if node.got(tokens[dst], marks[n]))
+        return result
+
     def child_table(self):
         """Rows of the router's `child table`: {ext address: {'rloc16', 'pan'}}."""
         rows = {}
@@ -312,3 +372,31 @@ class Net:
     def stop(self):
         for n in list(self.nodes.values()) + [self.router]:
             n.stop()
+
+
+class Checks:
+    """Collects the checks of one test: prints PASS or FAIL for each and writes them to result.json."""
+
+    def __init__(self, run_dir):
+        self.run_dir, self.rows = run_dir, []
+
+    def check(self, name, got, want=True):
+        ok = got == want
+        self.rows.append({"check": name, "pass": ok, "got": repr(got), "want": repr(want)})
+        print(f"{'PASS' if ok else 'FAIL'}  {name}" + ("" if ok else f"\n      got  {got!r}\n      want {want!r}"), flush=True)
+        return ok
+
+    def note(self, name, value):
+        """A value that is recorded but is not a pass/fail check."""
+        self.rows.append({"note": name, "value": repr(value)})
+        print(f"NOTE  {name}: {value!r}", flush=True)
+
+    def finish(self):
+        import json
+        checks = [r for r in self.rows if "check" in r]
+        failed = [r for r in checks if not r["pass"]]
+        os.makedirs(self.run_dir, exist_ok=True)
+        json.dump({"passed": len(checks) - len(failed), "failed": len(failed), "rows": self.rows},
+                  open(os.path.join(self.run_dir, "result.json"), "w"), indent=1)
+        print(f"RESULT {len(checks) - len(failed)} of {len(checks)} checks passed", flush=True)
+        return 1 if failed else 0

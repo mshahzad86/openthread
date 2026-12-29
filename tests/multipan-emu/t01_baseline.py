@@ -1,12 +1,18 @@
-"""Baseline: today's behaviour of the Multi-PAN router (branch feature/ot-multipan-v10 @ 79402c7) with emulated devices."""
+"""Baseline: the behaviour of the Multi-PAN router at feature/ot-multipan-v10 @ 79402c7, with emulated devices.
+
+Since the links between networks exist (default: deny), set MULTIPAN_T01_LINK_ALL=1 to link every pair of networks
+first; the router must then behave as it did at 79402c7. Without it, traffic between networks is refused.
+`t07_regression.py` runs both and compares them with the recorded baseline.
+"""
 import json, os, shutil, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from otsim import *
 
-run = f"{RUNS_ROOT}/t01"
+LINK_ALL = os.environ.get("MULTIPAN_T01_LINK_ALL") == "1"
+run = f"{RUNS_ROOT}/t01" + ("_linked" if LINK_ALL else "")
 shutil.rmtree(run, ignore_errors=True)
-net = Net(run, port_offset=20, num_pans=8)
+net = Net(run, port_offset=25 if LINK_ALL else 20, num_pans=8)
 res = {}
 
 def show(k, v):
@@ -30,6 +36,13 @@ try:
                                  "key": d.get("networkkey"), "version": d.get("version")})
     ct = net.child_table()
     show("child_table_pans", {n: hex(ct[d.get("extaddr")]["pan"]) for n, d in devs.items()})
+
+    if LINK_ALL:
+        nets = ["main"] + sorted({d.get("panid") for d in devs.values()})
+        for i, x in enumerate(nets):
+            for y in nets[i + 1:]:
+                r.need(f"panlink add {x} {y}")
+        show("links_added", len(r.need("panlink")))
 
     # B2 dataset view on each child
     main_pan_le = "2c1d"

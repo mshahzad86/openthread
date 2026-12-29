@@ -1,17 +1,25 @@
 # Multi-PAN tests with emulated devices
 
-Each emulated device is one `ot-cli` process of the OpenThread simulation platform. The router runs this tree with
-Multi-PAN on. The end devices run unmodified OpenThread 53e832214, so they hold no Multi-PAN code. The devices talk
-over the simulated IEEE 802.15.4 radio (UDP on localhost), which has Multi-PAN support modelled on the nRF528xx radio
-firmware (`examples/platforms/simulation/radio.c`).
+Each emulated device is one `ot-cli` process of the OpenThread simulation platform. The router runs this tree with Multi-PAN on. The end devices run unmodified OpenThread 53e832214, so they hold no Multi-PAN code. The devices talk over the simulated IEEE 802.15.4 radio (UDP on localhost), which has Multi-PAN support modelled on the nRF528xx radio firmware (`examples/platforms/simulation/radio.c`).
 
-    tests/multipan-emu/build.sh          # about 25 min on 2 cores; binaries go to ~/multipan-emu-build
-    python3 tests/multipan-emu/t01_baseline.py
-    python3 tests/multipan-emu/t02_pool.py
+    tests/multipan-emu/build.sh          # 10 to 25 min on 2 cores; binaries go to ~/multipan-emu-build
+    tests/multipan-emu/run_all.sh        # every test below, about 25 min; prints one line per test
 
-- `otsim.py`: the driver. It sends the same CLI commands as the hardware scripts (dataset with `panids` and
-  `pankeys`, `commissioner group add` before `commissioner joiner add`, `joiner start`, `thread start`).
-- Each test prints one line per check and keeps every device's transcript under `~/multipan-emu-build/runs/<test>/`.
+| Test | What it checks |
+| --- | --- |
+| `t01_baseline.py` | The behaviour recorded at `feature/ot-multipan-v10` @ 79402c7. Prints values, no pass/fail. |
+| `t02_pool.py` | What a joiner gets when the PAN pool is empty. Prints values, no pass/fail. |
+| `t03_unicast.py` | Default deny between networks in both directions; a link opens exactly that pair; removing it closes the pair; traffic inside a group; device to router; sleepy and main-network devices; fragmented packets; the `panlink` command, its errors, the refused counter and the log line. |
+| `t04_multicast.py` | A multicast from a device reaches its own network and the linked networks only, for rx-on and for sleepy devices; a multicast of the router reaches all networks. |
+| `t05_lifecycle.py` | Links survive a router restart; they vanish when their PAN is revoked, when their group is deleted and when the PAN is handed to a new device; the other links follow their PANs when the PAN ID list changes. |
+| `t06_mesh.py` | The same rules for frames with a mesh header (full-Thread-device children) and with a second router on the main network. |
+| `t07_regression.py` | Runs `t01_baseline.py` twice and compares with the recorded baseline: with all networks linked nothing differs; with no links only traffic between networks differs. |
+
+`t03` to `t07` print `PASS` or `FAIL` for each check, end with `RESULT n of m checks passed`, write `result.json` in their run folder and exit with 1 if a check failed.
+
+- `otsim.py`: the driver. It sends the same CLI commands as the hardware scripts (dataset with `panids` and `pankeys`, `commissioner group add` before `commissioner joiner add`, `joiner start`, `thread start`).
+- Each test keeps every device's transcript under `~/multipan-emu-build/runs/<test>/`.
+- UDP datagrams sent one way (`Net.udp_reach`, `Net.udp_matrix`) tell which direction of a pair is open. A ping needs both directions.
 - Give each test its own `port_offset`, so tests can run at the same time.
 
 What this does not test: the nRF radio firmware, radio timing and range, and many devices sharing a real channel.
