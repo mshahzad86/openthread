@@ -69,9 +69,11 @@ try:
             bool(r.grep(rf"packet from PAN {pan['a']} to PAN {pan['b']} refused, no link", mark)))
     c.check("router logs a refusal from the main network to a pool PAN",
             bool(r.grep(rf"packet from PAN {pan['m']} to PAN 0x1[0-9a-f]{{3}} refused, no link", mark)))
-    stamps = [int(t[:2]) * 3600 + int(t[3:5]) * 60 + float(t[6:12]) for t in r.grep("refused, no link", mark)]
+    # Uptime stamps in whole milliseconds (hh:mm:ss.mmm); a float would turn a gap of exactly 1 s into 0.9999...
+    stamps = [((int(t[:2]) * 60 + int(t[3:5])) * 60 + int(t[6:8])) * 1000 + int(t[9:12])
+              for t in r.grep("refused, no link", mark)]
     c.check("refusal log is rate-limited: at least 1 s between two lines, fewer lines than refusals",
-            min(y - x for x, y in zip(stamps, stamps[1:])) >= 1.0 and len(stamps) < net.refused())
+            min(y - x for x, y in zip(stamps, stamps[1:])) >= 1000 and len(stamps) < net.refused())
 
     # 2. Inside a group, and between each device and the router: always allowed.
     before = net.refused()

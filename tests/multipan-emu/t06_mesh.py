@@ -8,6 +8,9 @@ the router's own PAN (the main network), started after the joining is done.
 Known limit of the existing code, not of the links: a mesh-header frame for a full-Thread-device child on a pool PAN
 is sent on the router's own PAN (`MessageFramer::PrepareMeshFrame()`), so that child does not receive it. The two
 places where this shows are recorded as notes, not as checks.
+
+Stage 2 changed one result: r2 gets no answer to its address query for a device of a network that is not linked, so
+it sends nothing that could be refused.
 """
 import os, shutil, sys, time
 
@@ -93,7 +96,10 @@ try:
     c.check("no links: a -> r2 not delivered", net.udp_reach(a, ml["r2"], L, wait=3), [])
     c.check("no links: r2 -> a not delivered", net.udp_reach(r2, ml["a"], L, wait=3), [])
     c.check("no links: f1 -> r2 (mesh header to another router) not delivered", net.udp_reach(f1, rl["r2"], L), [])
-    c.check("no links: the three packets were refused and counted", net.refused() - before, 3)
+    c.check("no links: the packets of a and f1 were refused and counted; r2 found no address to send to",
+            net.refused() - before, 2)
+    c.check("no links: r2 -> a by RLOC address not delivered, refused and counted",
+            (net.udp_reach(r2, rl["a"], L), net.refused() - before), ([], 3))
     c.check("no links: ff03::1 from r2 reaches the router only", net.udp_reach(r2, "ff03::1", L, wait=3.5), ["router"])
     c.check("no links: ff03::1 from a reaches the router only", net.udp_reach(a, "ff03::1", L, wait=3.5), ["router"])
 

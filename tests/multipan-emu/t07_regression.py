@@ -2,6 +2,9 @@
 
 Run 1, every pair of networks linked: every result must equal the baseline.
 Run 2, no links: only the results that depend on traffic between networks may differ, and they must be "refused".
+
+One baseline value changed on purpose in Stage 2: a per-PAN child that asks to become commissioner now gets no response
+at all instead of a rejection (see `adv_commissioner_state_on_a` below).
 """
 import json, os, subprocess, sys
 
@@ -28,7 +31,9 @@ BASELINE.update({
     "mcast_ff02::1_from_a": 1,  # number of devices that answered (the router)
     "mcast_ff02::1_from_g1": 1,
     "mcast_ff02::1_from_router": 5,  # every rx-on device
-    "adv_commissioner_state_on_a": ["disabled"],
+    # Stage 2: the petition of a per-PAN child is refused by the one TMF check and gets no response, so the child is
+    # still waiting 8 s later (at 79402c7 it got a rejection and was `disabled`). The log line changed with it.
+    "adv_commissioner_state_on_a": ["petitioning"],
     "router_commissioner_state": ["active"],
     "router_refusal_logs": True,  # the petition of a per-PAN child is refused and logged
     "revoke_b_gone_after_s": True,  # gone within 1 s
@@ -50,7 +55,7 @@ def normalise(res):
         elif k.startswith("mcast_ff02"):
             v = len(v)
         elif k == "router_refusal_logs":
-            v = any("LeaderPetition from per-PAN child" in line for line in v)
+            v = any("TMF request c/lp from PAN 0x1001 refused" in line for line in v)
         elif k == "revoke_b_gone_after_s":
             v = v is not None and v <= 1.0
         out[k] = v

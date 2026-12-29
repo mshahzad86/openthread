@@ -2,7 +2,9 @@
 # Builds the two sets of binaries the emulated tests need:
 #   router: this tree, Multi-PAN on, simulation platform, with the core limits of the posix host build
 #   stock:  unmodified OpenThread 53e832214 (the end devices), simulation platform
-# Usage: tests/multipan-emu/build.sh [router|stock|all]      (default: all)
+#   mgmt:   the same unmodified OpenThread with four more standard build switches on, so that its CLI has the
+#           management commands `prefix`, `netdata register`, `networkdiagnostic` and `locate` (t09_tmf.py)
+# Usage: tests/multipan-emu/build.sh [router|stock|mgmt|all]      (default: all)
 set -euo pipefail
 
 TREE="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -29,12 +31,21 @@ if [[ $WHAT == router || $WHAT == all ]]; then
     ninja -C "$OUT/router" ot-cli-ftd
 fi
 
-if [[ $WHAT == stock || $WHAT == all ]]; then
+if [[ $WHAT == stock || $WHAT == mgmt || $WHAT == all ]]; then
     if [[ ! -d "$OUT/stock-src" ]]; then
         git -C "$TREE" cat-file -e "$STOCK_COMMIT" 2>/dev/null || git -C "$TREE" fetch --depth=200 origin feature/ot-multipan-v10
         git -C "$TREE" worktree add --detach "$OUT/stock-src" "$STOCK_COMMIT"
     fi
     submodules "$OUT/stock-src"
+fi
+
+if [[ $WHAT == stock || $WHAT == all ]]; then
     cmake "${COMMON[@]}" -S "$OUT/stock-src" -B "$OUT/stock"
     ninja -C "$OUT/stock" ot-cli-ftd ot-cli-mtd
+fi
+
+if [[ $WHAT == mgmt || $WHAT == all ]]; then
+    cmake "${COMMON[@]}" -S "$OUT/stock-src" -B "$OUT/stock-mgmt" -DOT_BORDER_ROUTER=ON -DOT_SERVICE=ON \
+        -DOT_NETDIAG_CLIENT=ON -DOT_ANYCAST_LOCATOR=ON
+    ninja -C "$OUT/stock-mgmt" ot-cli-ftd
 fi

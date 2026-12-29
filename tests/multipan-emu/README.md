@@ -1,6 +1,6 @@
 # Multi-PAN tests with emulated devices
 
-Each emulated device is one `ot-cli` process of the OpenThread simulation platform. The router runs this tree with Multi-PAN on. The end devices run unmodified OpenThread 53e832214, so they hold no Multi-PAN code. The devices talk over the simulated IEEE 802.15.4 radio (UDP on localhost), which has Multi-PAN support modelled on the nRF528xx radio firmware (`examples/platforms/simulation/radio.c`).
+Each emulated device is one `ot-cli` process of the OpenThread simulation platform. The router runs this tree with Multi-PAN on. The end devices run unmodified OpenThread 53e832214, so they hold no Multi-PAN code. `t09_tmf.py` uses a second build of the same unmodified source with four standard build switches on (`OT_BORDER_ROUTER`, `OT_SERVICE`, `OT_NETDIAG_CLIENT`, `OT_ANYCAST_LOCATOR`), because the default build has no CLI command for some management requests. The devices talk over the simulated IEEE 802.15.4 radio (UDP on localhost), which has Multi-PAN support modelled on the nRF528xx radio firmware (`examples/platforms/simulation/radio.c`).
 
     tests/multipan-emu/build.sh          # 10 to 25 min on 2 cores; binaries go to ~/multipan-emu-build
     tests/multipan-emu/run_all.sh        # every test below, about 25 min; prints one line per test
@@ -14,6 +14,8 @@ Each emulated device is one `ot-cli` process of the OpenThread simulation platfo
 | `t06_mesh.py` | The same rules for frames with a mesh header (full-Thread-device children) and with a second router on the main network. |
 | `t07_regression.py` | Runs `t01_baseline.py` twice and compares with the recorded baseline: with all networks linked nothing differs; with no links only traffic between networks differs. |
 | `t08_pool.py` | The router's own PAN is never handed out: with the pool empty a solo device, a new group and a wildcard joiner are refused; a PAN that is free again is handed out next. Without a PAN ID list a joiner gets the router's own PAN, as in stock Thread. |
+| `t09_tmf.py` | Management requests (TMF) of a device on a pool PAN are refused in one place: dataset get and set, network data, diagnostics, anycast locate, the petition to become commissioner and the request for a router ID. The same requests of a device on the main network are served. |
+| `t10_addrquery.py` | The router answers an address query for a child only when the asker's network is the child's network or is linked to it, for askers on pool PANs and on the main network. |
 
 `t03` and later print `PASS` or `FAIL` for each check, end with `RESULT n of m checks passed`, write `result.json` in their run folder and exit with 1 if a check failed.
 

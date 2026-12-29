@@ -14,6 +14,8 @@ BUILD_ROOT = os.environ.get("MULTIPAN_EMU_BUILD", os.path.expanduser("~/multipan
 ROUTER_BIN = os.environ.get("MULTIPAN_ROUTER_BIN", f"{BUILD_ROOT}/router/examples/apps/cli/ot-cli-ftd")
 STOCK_FTD = os.environ.get("MULTIPAN_STOCK_FTD_BIN", f"{BUILD_ROOT}/stock/examples/apps/cli/ot-cli-ftd")
 STOCK_MTD = os.environ.get("MULTIPAN_STOCK_MTD_BIN", f"{BUILD_ROOT}/stock/examples/apps/cli/ot-cli-mtd")
+# The stock source again, built with the standard switches that add the management commands to the CLI (build.sh).
+STOCK_MGMT = os.environ.get("MULTIPAN_STOCK_MGMT_BIN", f"{BUILD_ROOT}/stock-mgmt/examples/apps/cli/ot-cli-ftd")
 RUNS_ROOT = os.environ.get("MULTIPAN_EMU_RUNS", f"{BUILD_ROOT}/runs")
 
 _LOG = re.compile(r"^(> )?\d\d:\d\d:\d\d\.\d\d\d \[[A-Z-]\]|^(> )?\[[A-Z]\] ")
@@ -351,7 +353,8 @@ class Net:
                      f"dataset meshlocalprefix {MLP}::", "dataset networkname multipan", "dataset commit active",
                      f"mode {mode}", "ifconfig up", "thread start"):
             node.need(line)
-        return node.wait_state(("child",), budget) == "child"
+        # A router-eligible device with a short jitter can be a router already when its state is read.
+        return node.wait_state(("child", "router"), budget) in ("child", "router")
 
     def links(self):
         """The router's links as a set of frozensets of network names ('main' or '0x1001')."""
