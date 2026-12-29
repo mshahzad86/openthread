@@ -503,6 +503,8 @@ private:
     bool       IsMultiPanBroadcast(const Message &aMessage, const Mac::Address &aMacDest) const;
     Mac::PanId FindNextBroadcastPanId(Mac::PanId aPanId) const;
     Mac::PanId DetermineSenderPanId(const Mac::Address &aMacSource) const;
+    Mac::PanId DetermineDestPanId(uint16_t aMeshDest) const;
+    bool       CheckPanLink(Mac::PanId aSrcPanId, Mac::PanId aDstPanId);
 #endif
 #endif
 

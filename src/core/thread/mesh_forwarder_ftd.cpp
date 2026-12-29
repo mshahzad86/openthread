@@ -89,7 +89,20 @@ void MeshForwarder::DetermineDirectOrIndirectTx(Message &aMessage)
             if ((neighbor != nullptr) && !neighbor->IsRxOnWhenIdle() && !aMessage.IsDirectTransmission() &&
                 Get<ChildTable>().Contains(*neighbor))
             {
-                mIndirectSender.AddMessageForSleepyChild(aMessage, *static_cast<Child *>(neighbor));
+                Child &child = *static_cast<Child *>(neighbor);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+                // Multi-PAN: a packet for a sleepy child is queued
+                // here, so its link is checked here. A refused packet
+                // is left with no transmission and is then freed by
+                // `SendMessage()`.
+                if (!CheckPanLink(aMessage.GetOriginPanId(), child.GetPanIdOr(Get<Mac::Mac>().GetPanId())))
+                {
+                    LogMessage(kMessageDrop, aMessage, kErrorDrop);
+                    break;
+                }
+#endif
+                mIndirectSender.AddMessageForSleepyChild(aMessage, child);
             }
             else
             {
@@ -373,6 +386,10 @@ Error MeshForwarder::UpdateIp6RouteFtd(const Ip6::Header &aIp6Header, Message &a
 
             if (!child->IsRxOnWhenIdle())
             {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+                VerifyOrExit(CheckPanLink(aMessage.GetOriginPanId(), child->GetPanIdOr(Get<Mac::Mac>().GetPanId())),
+                             error = kErrorDrop);
+#endif
                 mIndirectSender.AddMessageForSleepyChild(aMessage, *child);
                 aMessage.ClearDirectTransmission();
             }
@@ -393,6 +410,18 @@ Error MeshForwarder::UpdateIp6RouteFtd(const Ip6::Header &aIp6Header, Message &a
     }
 
     VerifyOrExit(mMeshDest != Mle::kInvalidRloc16, error = kErrorDrop);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Multi-PAN: a packet forwarded for a device goes on only if the
+    // sender's network is the destination's network or is linked to
+    // it. This is checked once per packet, when its first frame is
+    // prepared and the destination is known. A refused packet is
+    // dropped and nothing is sent back to its sender.
+    if ((aMessage.GetOffset() == 0) && aMessage.IsDirectTransmission())
+    {
+        VerifyOrExit(CheckPanLink(aMessage.GetOriginPanId(), DetermineDestPanId(mMeshDest)), error = kErrorDrop);
+    }
+#endif
 
     mMeshSource = Get<Mle::Mle>().GetRloc16();
 
@@ -557,6 +586,15 @@ void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
     {
         OwnedPtr<Message> messagePtr;
         Message::Priority priority = Message::kPriorityNormal;
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Multi-PAN: a frame with a mesh header is forwarded as it is,
+        // without going through the IPv6 layer, so its link is checked
+        // here. The sender's network comes from the neighbor that sent
+        // the frame, not from the mesh header source.
+        VerifyOrExit(CheckPanLink(aRxInfo.mSrcPanId, DetermineDestPanId(aRxInfo.GetDstAddr().GetShort())),
+                     error = kErrorDrop);
+#endif
 
         ResolveRoutingLoops(neighborMacSource.GetShort(), aRxInfo.GetDstAddr().GetShort());
 
@@ -876,6 +914,45 @@ Mac::PanId MeshForwarder::DetermineSenderPanId(const Mac::Address &aMacSource) c
 
 exit:
     return panId;
+}
+
+Mac::PanId MeshForwarder::DetermineDestPanId(uint16_t aMeshDest) const
+{
+    // Determines the network of the device a forwarded packet is for,
+    // as the PAN ID of that network: the PAN of the child entry for a
+    // child of this router, and the router's own PAN (the main
+    // network) for everything else, i.e. other routers and their
+    // children.
+
+    Mac::PanId panId = Get<Mac::Mac>().GetPanId();
+
+    if (Mle::IsChildRloc16(aMeshDest) && Get<Mle::Mle>().HasMatchingRouterIdWith(aMeshDest))
+    {
+        const Child *child = Get<ChildTable>().FindChild(aMeshDest, Child::kInStateAnyExceptInvalid);
+
+        if (child != nullptr)
+        {
+            panId = child->GetPanIdOr(panId);
+        }
+    }
+
+    return panId;
+}
+
+bool MeshForwarder::CheckPanLink(Mac::PanId aSrcPanId, Mac::PanId aDstPanId)
+{
+    // Indicates whether a unicast packet that came from the network
+    // `aSrcPanId` (zero for a packet of this device) may be forwarded
+    // to the network `aDstPanId`. A refusal is counted and logged.
+
+    bool allowed = (aSrcPanId == 0) || Get<PanLinkTable>().IsAllowed(aSrcPanId, aDstPanId);
+
+    if (!allowed)
+    {
+        Get<PanLinkTable>().RecordRefusal(aSrcPanId, aDstPanId);
+    }
+
+    return allowed;
 }
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
