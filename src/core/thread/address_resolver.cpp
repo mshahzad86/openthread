@@ -877,6 +877,24 @@ template <> void AddressResolver::HandleTmf<kUriAddressQuery>(Coap::Msg &aMsg)
 
         if (child.HasIp6Address(target))
         {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+            // Multi-PAN: this router answers for a child only if the
+            // network of the asker is the network of that child or is
+            // linked to it. The asker's network is the one its message
+            // came from, not one derived from its IPv6 address. With
+            // no answer, an address on a network that is not linked
+            // looks the same to the asker as an address that does not
+            // exist.
+            Mac::PanId askerPanId = aMsg.mMessage.GetOriginPanId();
+            Mac::PanId childPanId = child.GetPanIdOr(Get<Mac::Mac>().GetPanId());
+
+            if ((askerPanId != 0) && !Get<PanLinkTable>().IsAllowed(askerPanId, childPanId))
+            {
+                LogInfo("Multi-PAN: %s from PAN 0x%04x for a child on PAN 0x%04x not answered, no link",
+                        UriToString<kUriAddressQuery>(), askerPanId, childPanId);
+                ExitNow();
+            }
+#endif
             lastTransactionTime = Time::MsecToSec(TimerMilli::GetNow() - child.GetLastHeard());
             SendAddressQueryResponse(target, child.GetMeshLocalIid(), &lastTransactionTime,
                                      aMsg.mMessageInfo.GetPeerAddr());
