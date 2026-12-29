@@ -601,6 +601,15 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
             panId = GetOrAllocateNextPanId();
         }
 
+        // With a PAN ID list no joiner is put on the router's own PAN,
+        // so none is entrusted with the router's own key, whatever PAN
+        // its frames came in on (the joiner writes that PAN itself).
+        if ((keyManager.GetPanIdCount() > 0) && (panId == Get<Mac::Mac>().GetPanId()))
+        {
+            LogWarn("Multi-PAN: joiner is on the router's own PAN 0x%04x, entrust not sent", panId);
+            ExitNow(error = kErrorSecurity);
+        }
+
         assignment = FindPanIdAssignment(keyManager.GetPanIdPool(), keyManager.GetPanIdPoolSize(), panId);
 
         if (assignment != nullptr)
