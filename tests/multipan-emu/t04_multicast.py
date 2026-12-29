@@ -4,6 +4,10 @@ Devices: a, b (solo, rx-on), g1 and g2 (group 1, rx-on), s and s2 (solo, sleepy)
 network). Two destinations are used:
   ff03::1                  realm-local all nodes: reaches rx-on devices (broadcast copies, one per PAN)
   ff33:40:<prefix>::1      realm-local all Thread nodes: also queued by the router for sleepy children
+  ff05::abcd               site-local group that every device joins. A scope larger than realm-local is sent as
+                           IPv6-in-IPv6: the outer packet goes to ff03::fc with the MPL option and the router
+                           takes the inner packet out for its sleepy children. The network the packet came from
+                           must stay with it through both.
 The router always receives a multicast of a device (device to router needs no link).
 """
 import os, shutil, sys, time
@@ -40,14 +44,19 @@ try:
         node.udp_listen()
     ALL_NODES = "ff03::1"
     ALL_THREAD = r.get("ipmaddr rlatn")
+    SITE = "ff05::abcd"
     c.note("realm-local all Thread nodes address", ALL_THREAD)
+    for node in L.values():
+        node.need(f"ipmaddr add {SITE}")
+    time.sleep(6)  # the sleepy children register the group with the router
+    ADDRS = ((ALL_NODES, "ff03::1"), (ALL_THREAD, "all Thread nodes"), (SITE, "ff05::abcd (IPv6-in-IPv6)"))
 
     def expected(src, addr, links):
         if src == "router":  # a multicast of the router itself goes to all networks
-            return sorted(n for n in devs if addr == ALL_THREAD or n not in sleepy)
+            return sorted(n for n in devs if addr != ALL_NODES or n not in sleepy)
         out = {"router"}
         for n in devs:
-            if n == src or (n in sleepy and addr != ALL_THREAD):
+            if n == src or (n in sleepy and addr == ALL_NODES):
                 continue
             if net_of[n] == net_of[src] or frozenset((net_of[n], net_of[src])) in links:
                 out.add(n)
@@ -56,13 +65,13 @@ try:
     def reach(label, links, sources=("a", "b", "g1", "s", "m")):
         c.check(f"{label}: panlink lists exactly these links", net.links(), links)
         for src in sources:
-            for addr, what in ((ALL_NODES, "ff03::1"), (ALL_THREAD, "all Thread nodes")):
+            for addr, what in ADDRS:
                 c.check(f"{label}: {what} from {src}", net.udp_reach(L[src], addr, L, wait=3.5),
                         expected(src, addr, links))
 
     # 1. No links: a multicast stays in the sender's network.
     reach("no links", set())
-    for addr, what in ((ALL_NODES, "ff03::1"), (ALL_THREAD, "all Thread nodes")):
+    for addr, what in ADDRS:
         c.check(f"no links: {what} from the router reaches every network", net.udp_reach(r, addr, L, wait=3.5),
                 expected("router", addr, set()))
     who = devs["a"].ping_who(ALL_NODES, count=2)
@@ -90,7 +99,7 @@ try:
     # 5. All links cleared: back to one network each.
     r.need("panlink clear")
     reach("cleared", set(), sources=("a", "g1", "s", "m"))
-    for addr, what in ((ALL_NODES, "ff03::1"), (ALL_THREAD, "all Thread nodes")):
+    for addr, what in ADDRS:
         c.check(f"cleared: {what} from the router still reaches every network", net.udp_reach(r, addr, L, wait=3.5),
                 expected("router", addr, set()))
     c.check("multicasts kept in their scope are not counted as refused packets", net.refused(), 0)
