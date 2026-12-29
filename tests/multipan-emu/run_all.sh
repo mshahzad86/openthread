@@ -1,11 +1,11 @@
 #!/bin/bash
 # Runs every emulated Multi-PAN test and prints one line per test. Exit status 1 if a test failed.
-# Tests with different port offsets run at the same time. Logs go to $MULTIPAN_EMU_BUILD/runs/logs.
+# Tests with different port offsets run at the same time. Logs go to the runs folder, under logs/.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${MULTIPAN_EMU_BUILD:-$HOME/multipan-emu-build}"
-LOGS="$OUT/runs/logs"
+LOGS="${MULTIPAN_EMU_RUNS:-$OUT/runs}/logs"
 mkdir -p "$LOGS"
 failed=0
 
@@ -27,7 +27,7 @@ run_group()
 }
 
 # t07 runs t01 twice itself, so t01 is not started here.
-run_group t02_pool t03_unicast t04_multicast
-run_group t05_lifecycle t06_mesh t07_regression
-grep -h -A2 '^FAIL' "$LOGS"/t0[3-7]*.log
+run_group t03_unicast t04_multicast t05_lifecycle
+run_group t06_mesh t07_regression t08_pool
+grep -h -A2 '^FAIL' "$LOGS"/t*.log
 exit $failed

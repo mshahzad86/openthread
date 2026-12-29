@@ -222,8 +222,10 @@ def dataset_lines(num_pans, channel=25):
         f"dataset networkkey {MAIN_KEY}",
         f"dataset meshlocalprefix {MLP}::",
         "dataset networkname multipan",
+    ] + ([
         "dataset panids " + " ".join(f"0x{pan_id(i):04x}" for i in range(1, num_pans + 1)),
         "dataset pankeys " + " ".join(pan_key(i) for i in range(1, num_pans + 1)),
+    ] if num_pans else []) + [  # num_pans = 0: no PAN ID list, Multi-PAN is not in use
         "dataset pskc c23a76e98f1a6483639b1ac1271e2e27",
         "dataset securitypolicy 672 onrc",
         "dataset commit active",
@@ -234,6 +236,8 @@ class Net:
     """One emulated testbed: a Multi-PAN router (leader + commissioner) and end devices."""
 
     def __init__(self, run_dir, port_offset, num_pans=8, router_bin=ROUTER_BIN):
+        # MULTIPAN_PORT_SHIFT moves every test to other ports, so that a second run can go on at the same time.
+        port_offset += int(os.environ.get("MULTIPAN_PORT_SHIFT", "0"))
         self.run_dir, self.port_offset = run_dir, port_offset
         os.makedirs(run_dir, exist_ok=True)
         self.num_pans = num_pans
@@ -270,6 +274,37 @@ class Net:
         n.cmd("log level 4")
         n.eui64 = n.get("eui64")
         return n
+
+    def joiner_add(self, node, group=None):
+        """One `commissioner group add` (if a group is given) and one `commissioner joiner add`, with no retry.
+
+        Returns the Result of the last command sent.
+        """
+        if group is not None:
+            res = self.router.cmd(f"commissioner group add {node.eui64} {group}")
+            if not res.ok:
+                return res
+        return self.router.cmd(f"commissioner joiner add {node.eui64} {PSKD}")
+
+    def join_once(self, node, mode="rn", wait=40):
+        """One `joiner start` on a device that has no joiner entry or no PAN to get. Returns True if it joined."""
+        node.need(f"mode {mode}")
+        node.need("ifconfig up")
+        mark = node.mark()
+        if not node.cmd(f"joiner start {PSKD}").ok:
+            return False
+        got = node.wait_for(r"Join (success|failed)", wait, since=mark)
+        return bool(got and "success" in got)
+
+    def wait_child_gone(self, node, budget=60):
+        """Wait until the router's child table no longer lists the device. Returns True if it is gone."""
+        ext = node.get("extaddr")
+        deadline = time.time() + budget
+        while time.time() < deadline:
+            if ext not in self.child_table():
+                return True
+            time.sleep(1)
+        return False
 
     def onboard(self, node, group=None, mode="rn", budget=120):
         """Commission one device as Onkar's scripts do. Returns True if it reached `child`."""
