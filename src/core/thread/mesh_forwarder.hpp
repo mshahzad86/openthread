@@ -327,6 +327,9 @@ private:
         explicit RxInfo(Instance &aInstance)
             : InstanceLocator(aInstance)
             , mParsedIp6Headers(false)
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+            , mSrcPanId(Mac::kPanIdBroadcast)
+#endif
         {
         }
 
@@ -341,6 +344,9 @@ private:
         Mac::Addresses mMacAddrs;
         Ip6::Headers   mIp6Headers;
         bool           mParsedIp6Headers;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+        Mac::PanId mSrcPanId; // PAN of the network of the neighbor that sent the frame.
+#endif
     };
 
 #if OPENTHREAD_FTD
@@ -496,6 +502,7 @@ private:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     bool       IsMultiPanBroadcast(const Message &aMessage, const Mac::Address &aMacDest) const;
     Mac::PanId FindNextBroadcastPanId(Mac::PanId aPanId) const;
+    Mac::PanId DetermineSenderPanId(const Mac::Address &aMacSource) const;
 #endif
 #endif
 

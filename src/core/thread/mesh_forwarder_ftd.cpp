@@ -573,6 +573,9 @@ void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
         SuccessOrExit(error = messagePtr->AppendData(aRxInfo.mFrameData));
 
         messagePtr->UpdateLinkInfoFrom(aRxInfo.mLinkInfo);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        messagePtr->SetOriginPanId(aRxInfo.mSrcPanId);
+#endif
 
         LogMessage(kMessageReceive, *messagePtr, kErrorNone, &neighborMacSource);
 
@@ -844,6 +847,35 @@ Mac::PanId MeshForwarder::FindNextBroadcastPanId(Mac::PanId aPanId) const
     }
 
     return nextPanId;
+}
+
+Mac::PanId MeshForwarder::DetermineSenderPanId(const Mac::Address &aMacSource) const
+{
+    // Determines the network of the neighbor that sent a received
+    // frame, as the PAN ID of that network.
+    //
+    // A child is on the PAN of its child entry. This is the PAN whose
+    // key the MAC used to check the frame (`Mac::DeterminePeerPanId()`),
+    // so the sender holds the key of the network it is counted in.
+    // The PAN ID written in the frame header is not used. A router is
+    // on the router's own PAN (the main network). A sender that is
+    // not a neighbor is on no network.
+
+    Mac::PanId      panId = PanLinkTable::kPanIdNone;
+    const Neighbor *neighbor;
+
+    neighbor = Get<NeighborTable>().FindNeighbor(aMacSource, Neighbor::kInStateAnyExceptInvalid);
+    VerifyOrExit(neighbor != nullptr);
+
+    panId = Get<Mac::Mac>().GetPanId();
+
+    if (Get<ChildTable>().Contains(*neighbor))
+    {
+        panId = static_cast<const Child *>(neighbor)->GetPanIdOr(panId);
+    }
+
+exit:
+    return panId;
 }
 
 #endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE

@@ -826,6 +826,10 @@ Message *Message::Clone(uint16_t aLength, uint16_t aReserveHeader) const
     clone->SetPanId(GetPanId());
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     clone->SetDiscoverySrcPanId(GetDiscoverySrcPanId());
+
+    // A copy of a message stays under the rules of the network the
+    // message came from (e.g. the copies MPL keeps to send again).
+    clone->SetOriginPanId(GetOriginPanId());
 #endif
     clone->SetChannel(GetChannel());
     clone->SetRssAverager(GetRssAverager());

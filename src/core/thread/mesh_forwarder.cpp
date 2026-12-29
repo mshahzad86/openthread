@@ -1097,6 +1097,13 @@ void MeshForwarder::HandleReceivedFrame(Mac::RxFrame::ParseInfo &aFrameInfo)
 
     rxInfo.mLinkInfo.SetFrom(aFrameInfo);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // Multi-PAN: the sender's network is taken here, from the address
+    // the frame was authenticated with. `HandleMesh()` replaces the
+    // addresses by those of the mesh header, which the sender writes.
+    rxInfo.mSrcPanId = DetermineSenderPanId(rxInfo.mMacAddrs.mSource);
+#endif
+
     Get<SupervisionListener>().UpdateOnReceive(rxInfo.mMacAddrs.mSource, rxInfo.IsLinkSecurityEnabled());
 
     if (Lowpan::MeshHeader::IsMeshHeader(rxInfo.mFrameData))
@@ -1212,6 +1219,11 @@ void MeshForwarder::HandleFragment(RxInfo &aRxInfo)
                 msg.GetDatagramTag() == fragmentHeader.GetDatagramTag() &&
                 msg.GetOffset() == fragmentHeader.GetDatagramOffset() &&
                 msg.GetOffset() + aRxInfo.mFrameData.GetLength() <= fragmentHeader.GetDatagramSize() &&
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+                // Multi-PAN: a datagram is put together from the
+                // fragments of one network only.
+                msg.GetOriginPanId() == aRxInfo.mSrcPanId &&
+#endif
                 msg.IsLinkSecurityEnabled() == aRxInfo.IsLinkSecurityEnabled())
             {
                 message = &msg;
@@ -1330,6 +1342,10 @@ Error MeshForwarder::FrameToMessage(RxInfo &aRxInfo, uint16_t aDatagramSize, Mes
 
     aMessage = Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, Message::Settings(priority));
     VerifyOrExit(aMessage, error = kErrorNoBufs);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    aMessage->SetOriginPanId(aRxInfo.mSrcPanId);
+#endif
 
     SuccessOrExit(error = Get<Lowpan::Lowpan>().Decompress(*aMessage, aRxInfo.mMacAddrs, frameData, aDatagramSize));
 

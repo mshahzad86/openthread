@@ -244,6 +244,7 @@ protected:
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
         uint16_t mDiscoverySrcPanId; // Source PAN ID of an MLE Discovery Response (Multi-PAN), 0 if not set.
         uint16_t mBroadcastPanId;    // PAN ID of the broadcast copy being sent (Multi-PAN), 0 for the own PAN.
+        uint16_t mOriginPanId;       // PAN ID of the network the message came from (Multi-PAN), 0 if from this device.
 #endif
         uint32_t mDatagramTag; // The datagram tag used for 6LoWPAN frags or IPv6fragmentation.
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
@@ -1310,6 +1311,24 @@ public:
      * @param[in]  aPanId  The PAN ID of the copy, or zero for the copy on the router's own PAN.
      */
     void SetBroadcastPanId(uint16_t aPanId) { GetMetadata().mBroadcastPanId = aPanId; }
+
+    /**
+     * Returns the PAN ID of the network a message being forwarded came from (Multi-PAN).
+     *
+     * This is the PAN of the neighbor that sent the frames of the message, taken from its neighbor entry and not from
+     * the PAN ID written in the frames. It tells the forwarding code which network the sender is on.
+     *
+     * @returns The PAN ID of the sender's network, or zero if the message was not received over the radio (it
+     *          originates from this device).
+     */
+    uint16_t GetOriginPanId(void) const { return GetMetadata().mOriginPanId; }
+
+    /**
+     * Sets the PAN ID of the network a message being forwarded came from (Multi-PAN).
+     *
+     * @param[in]  aPanId  The PAN ID of the sender's network, or zero for a message that originates from this device.
+     */
+    void SetOriginPanId(uint16_t aPanId) { GetMetadata().mOriginPanId = aPanId; }
 #endif
 
     /**
