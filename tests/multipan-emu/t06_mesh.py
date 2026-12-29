@@ -5,12 +5,10 @@ packets for other devices with a mesh header, and the router forwards mesh-heade
 child or for another router without going through the IPv6 layer. a is a solo minimal device. r2 is a stock router on
 the router's own PAN (the main network), started after the joining is done.
 
-Known limit of the existing code, not of the links: a mesh-header frame for a full-Thread-device child on a pool PAN
-is sent on the router's own PAN (`MessageFramer::PrepareMeshFrame()`), so that child does not receive it. The two
-places where this shows are recorded as notes, not as checks.
-
-Stage 2 changed one result: r2 gets no answer to its address query for a device of a network that is not linked, so
-it sends nothing that could be refused.
+Stage 2: a mesh-header frame for a full-Thread-device child on a pool PAN is sent on that child's PAN. It used to go
+out on the router's own PAN, where the child could not read it, and the two allowed cases were notes; they are checks
+now. Stage 2 also changed one earlier result: r2 gets no answer to its address query for a device of a network that is
+not linked, so it sends nothing that could be refused.
 """
 import os, shutil, sys, time
 
@@ -80,7 +78,14 @@ try:
     before = net.refused()
     got = net.udp_reach(f1, rl["f2"], L)
     c.check("link f1-f2: f1 -> f2 is not refused any more", net.refused() - before, 0)
-    c.note("link f1-f2: f1 -> f2 delivered to (known limit of the existing code if empty)", got)
+    c.check("link f1-f2: f1 -> f2 delivered (mesh-header frame sent on f2's PAN)", got, ["f2"])
+    c.check("link f1-f2: f2 -> f1 delivered", net.udp_reach(f2, rl["f1"], L), ["f1"])
+    c.check("link f1-f2: f1 -> f2 delivered by mesh-local address (f2 answers the address query itself)",
+            net.udp_reach(f1, ml["f2"], L, wait=4), ["f2"])
+    c.check("link f1-f2: ping f2 -> f1 by mesh-local address", f2.ping(ml["f1"], count=3, timeout=2)[1], 3)
+    c.check("link f1-f2: 600-byte ping f1 -> f2 (fragments with a mesh header, both ways)",
+            f1.ping(rl["f2"], count=2, size=600, timeout=3)[1], 2)
+    c.check("link f1-f2: f2 -> a still not delivered (no link f2-a)", net.udp_reach(f2, rl["a"], L), [])
 
     # 4. A second router on the main network.
     r.need("panlink clear")
@@ -119,7 +124,14 @@ try:
     before = net.refused()
     got = net.udp_reach(r2, rl["f1"], L)
     c.check("link main-f1: r2 -> f1 is not refused", net.refused() - before, 0)
-    c.note("link main-f1: r2 -> f1 delivered to (known limit of the existing code if empty)", got)
+    c.check("link main-f1: r2 -> f1 delivered (mesh-header frame from the other router, sent on f1's PAN)", got,
+            ["f1"])
+    c.check("link main-f1: r2 -> f1 delivered by mesh-local address (f1 answers r2's address query)",
+            net.udp_reach(r2, ml["f1"], L, wait=4), ["f1"])
+    c.check("link main-f1: ping r2 -> f1 and f1 -> r2",
+            (r2.ping(rl["f1"], count=3, timeout=2)[1], f1.ping(ml["r2"], count=3, timeout=2)[1]), (3, 3))
+    c.check("link main-f1: 600-byte ping r2 -> f1", r2.ping(rl["f1"], count=2, size=600, timeout=3)[1], 2)
+    c.check("link main-f1: r2 -> f2 still not delivered (no link main-f2)", net.udp_reach(r2, rl["f2"], L), [])
     rc = c.finish()
 finally:
     net.stop()
