@@ -116,6 +116,19 @@ static otRadioIeInfo sTransmitIeInfo;
 #endif
 
 static otPanId  sPanid;
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+// Multi-PAN: the simulated radio follows the nRF528xx radio firmware (`ot-nrf528xx`, `src/src/radio.c`).
+//
+// - `sPanKeys` is the key map given by `otPlatRadioSetMacKeyMultiPan()`. Entry 0 is the router's own PAN and unused
+//   entries are all zero.
+// - `sPanIdList` is the list of accepted PAN IDs. `sPanIdList[0]` is the primary PAN ID (`sPanid`).
+//   `otPlatRadioSetPanId()` adds a PAN ID and each key map replaces the list with the PAN IDs of the map.
+static otPanIdKeyMaterial sPanKeys[OT_RADIO_MULTI_PAN_MAX_KEYS];
+static uint8_t            sPanKeysCount; // Entries in use: index of the last used entry plus one.
+static otPanId            sPanIdList[OT_RADIO_MULTI_PAN_MAX_KEYS];
+static uint8_t            sPanIdCount;
+#endif
 static bool     sPromiscuous = false;
 static bool     sTxWait      = false;
 static int8_t   sTxPower     = 0;
@@ -357,14 +370,155 @@ void otPlatRadioGetIeeeEui64(otInstance *aInstance, uint8_t *aIeeeEui64)
     aIeeeEui64[7] = gNodeId & 0xff;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+static bool isAllZero(const void *aBuffer, size_t aLength)
+{
+    const uint8_t *buffer = (const uint8_t *)aBuffer;
+    bool           result = true;
+
+    for (size_t i = 0; i < aLength; i++)
+    {
+        if (buffer[i] != 0)
+        {
+            result = false;
+            break;
+        }
+    }
+
+    return result;
+}
+
+static bool isPanKeysEntryUsed(const otPanIdKeyMaterial *aEntry)
+{
+    return (aEntry->panId != 0) || !isAllZero(&aEntry->curMacKey, sizeof(aEntry->curMacKey)) ||
+           !isAllZero(&aEntry->prevMacKey, sizeof(aEntry->prevMacKey)) ||
+           !isAllZero(&aEntry->nextMacKey, sizeof(aEntry->nextMacKey));
+}
+
+static const otPanIdKeyMaterial *findPanKeys(otPanId aPanId)
+{
+    const otPanIdKeyMaterial *entry = NULL;
+
+    for (uint8_t i = 0; i < sPanKeysCount; i++)
+    {
+        if ((sPanKeys[i].panId == aPanId) && isPanKeysEntryUsed(&sPanKeys[i]))
+        {
+            entry = &sPanKeys[i];
+            break;
+        }
+    }
+
+    return entry;
+}
+
+static bool panIdListContains(otPanId aPanId)
+{
+    bool found = false;
+
+    for (uint8_t i = 0; i < sPanIdCount; i++)
+    {
+        if (sPanIdList[i] == aPanId)
+        {
+            found = true;
+            break;
+        }
+    }
+
+    return found;
+}
+
+static void panIdListAdd(otPanId aPanId)
+{
+    if (!panIdListContains(aPanId) && (sPanIdCount < OT_RADIO_MULTI_PAN_MAX_KEYS))
+    {
+        sPanIdList[sPanIdCount++] = aPanId;
+    }
+}
+
+/**
+ * Replaces the router keys of the radio context with the keys of a PAN, for the security processing of one frame.
+ *
+ * The router's own PAN (map entry 0) and a PAN without a map entry keep the router keys. The frame counters and the
+ * key index stay global. The caller restores the router keys with `restoreRouterKeys()`.
+ *
+ * @param[in]   aPanId  The PAN ID of the frame.
+ * @param[out]  aSaved  Storage for the router keys (previous, current, next).
+ */
+static void selectPanKeys(otPanId aPanId, otMacKeyMaterial aSaved[3])
+{
+    const otPanIdKeyMaterial *entry = findPanKeys(aPanId);
+
+    aSaved[0] = sRadioContext.mPrevKey;
+    aSaved[1] = sRadioContext.mCurrKey;
+    aSaved[2] = sRadioContext.mNextKey;
+
+    if ((entry != NULL) && (entry != &sPanKeys[0]))
+    {
+        sRadioContext.mPrevKey = entry->prevMacKey;
+        sRadioContext.mCurrKey = entry->curMacKey;
+        sRadioContext.mNextKey = entry->nextMacKey;
+    }
+}
+
+static void restoreRouterKeys(const otMacKeyMaterial aSaved[3])
+{
+    sRadioContext.mPrevKey = aSaved[0];
+    sRadioContext.mCurrKey = aSaved[1];
+    sRadioContext.mNextKey = aSaved[2];
+}
+
+/**
+ * Does the security processing of a frame to transmit (data frame or Enhanced ACK) with the keys of its PAN.
+ *
+ * @param[in,out]  aFrame       The frame to transmit.
+ * @param[in]      aAckedFrame  The acknowledged frame when @p aFrame is an Enhanced ACK, NULL otherwise. An ACK of a
+ *                              frame with PAN ID compression has no PAN ID, so the PAN is then the destination PAN of
+ *                              the acknowledged frame.
+ */
+static otError processTxSfdMultiPan(otRadioFrame *aFrame, const otRadioFrame *aAckedFrame)
+{
+    otError          error;
+    otPanId          panId    = sPanid;
+    bool             hasPanId = (otMacFrameGetKeyPanId(aFrame, &panId) == OT_ERROR_NONE);
+    otMacKeyMaterial saved[3];
+
+    if (aAckedFrame != NULL)
+    {
+        // The same rule as the nRF528xx firmware: the destination PAN of the ACK, else the destination PAN of the
+        // acknowledged frame.
+        hasPanId = (otMacFrameGetDstPanId(aFrame, &panId) == OT_ERROR_NONE) ||
+                   (otMacFrameGetDstPanId(aAckedFrame, &panId) == OT_ERROR_NONE);
+    }
+
+    if (!hasPanId)
+    {
+        panId = sPanid;
+    }
+
+    selectPanKeys(panId, saved);
+    error = otMacFrameProcessTxSfd(aFrame, otPlatTimeGet(), &sRadioContext);
+    restoreRouterKeys(saved);
+
+    return error;
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 void otPlatRadioSetPanId(otInstance *aInstance, otPanId aPanid)
 {
     OT_UNUSED_VARIABLE(aInstance);
 
     assert(aInstance != NULL);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Multi-PAN: the core registers its own PAN and every listed PAN with one call each. They are all accepted until
+    // the next key map (`otPlatRadioSetMacKeyMultiPan()`) replaces the list.
+    panIdListAdd(aPanid);
+    sPanid = sPanIdList[0];
+    utilsSoftSrcMatchSetPanId(sPanid);
+#else
     sPanid = aPanid;
     utilsSoftSrcMatchSetPanId(aPanid);
+#endif
 }
 
 void otPlatRadioSetExtendedAddress(otInstance *aInstance, const otExtAddress *aExtAddress)
@@ -643,9 +797,14 @@ void radioSendMessage(otInstance *aInstance)
 {
     // This block should be called in SFD ISR
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Multi-PAN: the keys of the PAN the frame is sent on.
+        otEXPECT(processTxSfdMultiPan(&sTransmitFrame, NULL) == OT_ERROR_NONE);
+#else
         uint64_t sfdTxTime = otPlatTimeGet();
 
         otEXPECT(otMacFrameProcessTxSfd(&sTransmitFrame, sfdTxTime, &sRadioContext) == OT_ERROR_NONE);
+#endif
     }
 
     sTransmitMessage.mChannel = sTransmitFrame.mChannel;
@@ -808,7 +967,12 @@ void radioSendAck(void)
 
         otEXPECT(otMacFrameGenerateEnhAck(&sReceiveFrame, sReceiveFrame.mInfo.mRxInfo.mAckedWithFramePending,
                                           sAckIeData, sAckIeDataLength, &sAckFrame) == OT_ERROR_NONE);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Multi-PAN: the same key slot, but of the PAN of the acknowledged frame.
+        otEXPECT(processTxSfdMultiPan(&sAckFrame, &sReceiveFrame) == OT_ERROR_NONE);
+#else
         otEXPECT(otMacFrameProcessTxSfd(&sAckFrame, otPlatTimeGet(), &sRadioContext) == OT_ERROR_NONE);
+#endif
     }
     else
 #endif
@@ -841,9 +1005,26 @@ void radioProcessFrame(otInstance *aInstance)
 
     otEXPECT(sPromiscuous == false);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    {
+        // Multi-PAN: accept a frame addressed to the broadcast PAN or to any listed PAN.
+        otPanId matchPanId = sPanid;
+        otPanId dstPanId;
+
+        if ((otMacFrameGetDstPanId(&sReceiveFrame, &dstPanId) == OT_ERROR_NONE) && panIdListContains(dstPanId))
+        {
+            matchPanId = dstPanId;
+        }
+
+        otEXPECT_ACTION(otMacFrameDoesAddrMatchAny(&sReceiveFrame, matchPanId, sRadioContext.mShortAddress,
+                                                   sRadioContext.mAlternateShortAddress, &sRadioContext.mExtAddress),
+                        error = OT_ERROR_ABORT);
+    }
+#else
     otEXPECT_ACTION(otMacFrameDoesAddrMatchAny(&sReceiveFrame, sPanid, sRadioContext.mShortAddress,
                                                sRadioContext.mAlternateShortAddress, &sRadioContext.mExtAddress),
                     error = OT_ERROR_ABORT);
+#endif
 
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
     otEXPECT_ACTION(otMacFrameGetSrcAddr(&sReceiveFrame, &macAddress) == OT_ERROR_NONE, error = OT_ERROR_PARSE);
@@ -1149,6 +1330,55 @@ void otPlatRadioSetMacKey(otInstance             *aInstance,
 exit:
     return;
 }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+void otPlatRadioSetMacKeyMultiPan(otInstance               *aInstance,
+                                  uint8_t                   aKeyIdMode,
+                                  uint8_t                   aKeyIndex,
+                                  const otPanIdKeyMaterial *aPanIdKeyMaterials,
+                                  otRadioKeyType            aKeyType)
+{
+    otPanId primaryPanId = sPanid;
+    uint8_t numEntries   = 0;
+
+    OT_UNUSED_VARIABLE(aInstance);
+    OT_UNUSED_VARIABLE(aKeyIdMode);
+    OT_UNUSED_VARIABLE(aKeyType);
+
+    assert(aPanIdKeyMaterials != NULL);
+
+    // The PANs of the used entries, router's own PAN (entry 0) first, become the list of accepted PAN IDs. This also
+    // drops PANs that left the list since the previous map. The frame counters are not changed: the map is also set
+    // when the PANs or their keys change, without a key rotation.
+    sPanIdCount = 0;
+
+    for (uint8_t i = 0; i < OT_RADIO_MULTI_PAN_MAX_KEYS; i++)
+    {
+        if (!isPanKeysEntryUsed(&aPanIdKeyMaterials[i]))
+        {
+            continue;
+        }
+
+        numEntries = i + 1;
+        panIdListAdd(aPanIdKeyMaterials[i].panId);
+    }
+
+    if (sPanIdCount == 0)
+    {
+        // An empty map (radio initialization): keep the primary PAN ID.
+        panIdListAdd(primaryPanId);
+    }
+
+    sRadioContext.mKeyId = aKeyIndex;
+
+    memset(sPanKeys, 0, sizeof(sPanKeys));
+    memcpy(sPanKeys, aPanIdKeyMaterials, numEntries * sizeof(sPanKeys[0]));
+    sPanKeysCount = numEntries;
+
+    sPanid = sPanIdList[0];
+    utilsSoftSrcMatchSetPanId(sPanid);
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 
 void otPlatRadioSetMacFrameCounter(otInstance *aInstance, uint32_t aMacFrameCounter)
 {

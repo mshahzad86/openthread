@@ -151,6 +151,33 @@ bool otMacFrameDoesAddrMatchAny(const otRadioFrame *aFrame,
                                 otShortAddress      aAltShortAddress,
                                 const otExtAddress *aExtAddress);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+/**
+ * Gets the destination PAN ID of a frame.
+ *
+ * @param[in]   aFrame  A pointer to the frame.
+ * @param[out]  aPanId  A pointer to output the destination PAN ID.
+ *
+ * @retval  OT_ERROR_NONE       Successfully got the destination PAN ID.
+ * @retval  OT_ERROR_NOT_FOUND  The frame has no destination PAN ID.
+ * @retval  OT_ERROR_PARSE      Failed to parse the frame.
+ */
+otError otMacFrameGetDstPanId(const otRadioFrame *aFrame, otPanId *aPanId);
+
+/**
+ * Gets the PAN ID that selects the Multi-PAN key of a frame: the destination PAN ID, or the source PAN ID when the
+ * frame has no destination PAN ID.
+ *
+ * @param[in]   aFrame  A pointer to the frame.
+ * @param[out]  aPanId  A pointer to output the PAN ID.
+ *
+ * @retval  OT_ERROR_NONE       Successfully got the PAN ID.
+ * @retval  OT_ERROR_NOT_FOUND  The frame has no PAN ID.
+ * @retval  OT_ERROR_PARSE      Failed to parse the frame.
+ */
+otError otMacFrameGetKeyPanId(const otRadioFrame *aFrame, otPanId *aPanId);
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 /**
  * Get source MAC address.
  *

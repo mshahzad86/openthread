@@ -205,6 +205,45 @@ exit:
     return error;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+otError otMacFrameGetDstPanId(const otRadioFrame *aFrame, otPanId *aPanId)
+{
+    Error                 error;
+    Mac::Frame::ParseInfo frameInfo;
+
+    SuccessOrExit(error = ParseAddrFields(aFrame, frameInfo));
+    VerifyOrExit(frameInfo.mPanIds.IsDestinationPresent(), error = kErrorNotFound);
+    *aPanId = frameInfo.mPanIds.GetDestination();
+
+exit:
+    return error;
+}
+
+otError otMacFrameGetKeyPanId(const otRadioFrame *aFrame, otPanId *aPanId)
+{
+    Error                 error;
+    Mac::Frame::ParseInfo frameInfo;
+
+    SuccessOrExit(error = ParseAddrFields(aFrame, frameInfo));
+
+    if (frameInfo.mPanIds.IsDestinationPresent())
+    {
+        *aPanId = frameInfo.mPanIds.GetDestination();
+    }
+    else if (frameInfo.mPanIds.IsSourcePresent())
+    {
+        *aPanId = frameInfo.mPanIds.GetSource();
+    }
+    else
+    {
+        error = kErrorNotFound;
+    }
+
+exit:
+    return error;
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 otError otMacFrameGetSequence(const otRadioFrame *aFrame, uint8_t *aSequence)
 {
     Error                 error;
