@@ -550,7 +550,12 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
 
             // Fail closed on pool exhaustion for a brand-new group (design doc §8.2),
             // rather than silently falling back to the router's own PAN.
-            VerifyOrExit(fresh != nullptr, error = kErrorNoBufs);
+            if (fresh == nullptr)
+            {
+                LogWarn("Multi-PAN: no free PAN for group %u, joiner %s not added", groupId,
+                        aEui64.ToString().AsCString());
+                ExitNow(error = kErrorNoBufs);
+            }
 
             IgnoreError(keyMgr.BindPanIdToGroup(fresh->mPanId, groupId));
             newPanId = fresh->mPanId;
@@ -588,8 +593,24 @@ Error Commissioner::ResolveJoinerPanId(Joiner &aJoiner, const Mac::ExtAddress &a
         {
             const PanIdAssignment *fresh = AllocatePanId();
 
-            // Ungrouped devices degrade to the router's own PAN when the pool is exhausted.
-            newPanId = (fresh != nullptr) ? fresh->mPanId : Get<Mac::Mac>().GetPanId();
+            if (fresh != nullptr)
+            {
+                newPanId = fresh->mPanId;
+            }
+            else
+            {
+                // No free PAN. With a PAN ID list this fails, as for a new group: the device is
+                // not put on the router's own PAN, where it would get the router's own key.
+                // Without a PAN ID list (Multi-PAN not in use) every joiner is on the router's
+                // own PAN, as in stock Thread.
+                if (keyMgr.GetPanIdCount() > 0)
+                {
+                    LogWarn("Multi-PAN: no free PAN for joiner %s, not added", aEui64.ToString().AsCString());
+                    ExitNow(error = kErrorNoBufs);
+                }
+
+                newPanId = Get<Mac::Mac>().GetPanId();
+            }
         }
     }
 

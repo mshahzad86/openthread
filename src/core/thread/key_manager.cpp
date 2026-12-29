@@ -937,13 +937,24 @@ exit:
 #if OPENTHREAD_FTD
 const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved, const void *aContext)
 {
-    const PanIdAssignment *rval = nullptr;
+    const PanIdAssignment *rval     = nullptr;
+    Mac::PanId             ownPanId = Get<Mac::Mac>().GetPanId();
 
     for (uint8_t i = 0; i < mPanIdPoolSize; i++)
     {
         uint8_t                index     = (mNextPoolIndex + i) % mPanIdPoolSize;
         const PanIdAssignment &candidate = mPanIdPool[index];
         bool                   inUse     = false;
+
+        // The router's own PAN is the last pool entry, kept there so
+        // that its key is found like the key of any other PAN. With a
+        // PAN ID list it is never handed out: a joiner that got it
+        // would hold the router's own key. Without a PAN ID list
+        // (Multi-PAN not in use) it is the only PAN there is.
+        if ((candidate.mPanId == ownPanId) && (mPanIdCount > 0))
+        {
+            continue;
+        }
 
         for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
         {
@@ -968,7 +979,7 @@ const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved
     // The PAN is handed to a new device or group: it starts with no
     // links, whatever the links of its previous holder were. The
     // router's own PAN (last pool entry) keeps its links.
-    if ((rval != nullptr) && (rval->mPanId != Get<Mac::Mac>().GetPanId()))
+    if ((rval != nullptr) && (rval->mPanId != ownPanId))
     {
         Get<PanLinkTable>().ClearLinksOf(rval->mPanId);
     }
