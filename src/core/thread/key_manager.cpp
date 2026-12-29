@@ -511,6 +511,12 @@ void KeyManager::SetPanIds(const otPanIdList &aPanIds)
         }
     }
 
+#if OPENTHREAD_FTD
+    // Links follow their PAN IDs to the new positions, and the links
+    // of a removed PAN are deleted. This needs the current list.
+    Get<PanLinkTable>().HandlePanIdListChange(aPanIds);
+#endif
+
     mPanIdCount = newCount;
 
     for (uint8_t i = 0; i < mPanIdCount; i++)
@@ -808,6 +814,15 @@ Error KeyManager::BindPanIdToGroup(uint16_t aPanId, uint8_t aGroupId)
         }
     }
 
+#if OPENTHREAD_FTD
+    if (aGroupId == kUnboundGroupId)
+    {
+        // The PAN is no longer the group's network, so the group's
+        // links must not pass to whoever gets the PAN next.
+        Get<PanLinkTable>().ClearLinksOf(aPanId);
+    }
+#endif
+
     if (AddGroupBinding(aPanId, aGroupId) != kErrorNone)
     {
         LogWarn("Group binding list full, group %u -> PAN 0x%04x not kept across pool rebuilds", aGroupId, aPanId);
@@ -948,6 +963,14 @@ const PanIdAssignment *KeyManager::AllocateNextPanId(PanIdReservedFn aIsReserved
             rval           = &candidate;
             break;
         }
+    }
+
+    // The PAN is handed to a new device or group: it starts with no
+    // links, whatever the links of its previous holder were. The
+    // router's own PAN (last pool entry) keeps its links.
+    if ((rval != nullptr) && (rval->mPanId != Get<Mac::Mac>().GetPanId()))
+    {
+        Get<PanLinkTable>().ClearLinksOf(rval->mPanId);
     }
 
     return rval;
