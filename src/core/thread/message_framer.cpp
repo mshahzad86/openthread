@@ -469,7 +469,13 @@ uint16_t MessageFramer::PrepareMeshFrame(Mac::TxFrame &aFrame, Message &aMessage
     buildInfo.mAddrs         = aMacAddrs;
     buildInfo.mSecurityLevel = Mac::Frame::kSecurityEncMic32;
     buildInfo.mKeyIdMode     = Mac::Frame::kKeyIdMode1;
-    buildInfo.mPanIds.SetBothSourceDestination(Get<Mac::Mac>().GetPanId());
+
+    // A frame with a mesh header goes to a neighbor like any other
+    // frame. With Multi-PAN a child that is a full Thread device gets
+    // such frames (they are forwarded to it without going through the
+    // IPv6 layer), and it can only read a frame sent on its own PAN
+    // and secured with the key of that PAN.
+    buildInfo.mPanIds.SetBothSourceDestination(DeterminePanId(aMacAddrs.mDestination, kValidNeighborOnly));
 
     PrepareMacHeaders(aFrame, buildInfo, frameBuilder, &aMessage);
 
