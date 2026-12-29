@@ -126,6 +126,24 @@ otError otCommissionerDeleteGroup(otInstance *aInstance, uint8_t aGroupId)
 {
     return AsCoreType(aInstance).Get<MeshCoP::Commissioner>().DeleteGroup(aGroupId);
 }
+
+otError otCommissionerGetGroupPanId(otInstance *aInstance, uint8_t aGroupId, otPanId *aPanId)
+{
+    Error                  error = kErrorNone;
+    const PanIdAssignment *binding;
+
+    AssertPointerIsNotNull(aPanId);
+
+    VerifyOrExit(aGroupId != kUnboundGroupId, error = kErrorInvalidArgs);
+
+    binding = AsCoreType(aInstance).Get<KeyManager>().FindGroupBinding(aGroupId);
+    VerifyOrExit(binding != nullptr, error = kErrorNotFound);
+
+    *aPanId = binding->mPanId;
+
+exit:
+    return error;
+}
 #endif
 
 otError otCommissionerSetProvisioningUrl(otInstance *aInstance, const char *aProvisioningUrl)

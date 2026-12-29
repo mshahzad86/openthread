@@ -930,6 +930,97 @@ void otThreadGetNextHopAndPathCost(otInstance *aInstance,
                                    uint8_t    *aPathCost);
 
 /**
+ * Represents an iterator over the Multi-PAN links.
+ */
+typedef uint16_t otPanLinkIterator;
+
+#define OT_PAN_LINK_ITERATOR_INIT 0 ///< Initializer for `otPanLinkIterator`.
+
+/**
+ * Adds a link between two networks of a Multi-PAN router.
+ *
+ * A Multi-PAN router serves its own PAN (the main network) and the PANs of the PAN ID list. Two different networks
+ * exchange traffic through the router only if a link exists between them. A link is two-way. Traffic inside one
+ * network and traffic between a device and the router itself need no link.
+ *
+ * A network is given by its PAN ID. The main network is given by the router's own PAN ID (`otLinkGetPanId()`).
+ *
+ * The links are kept in non-volatile settings. All links of a network are deleted when its PAN is removed from the
+ * PAN ID list, when the group bound to the PAN is deleted, and when the PAN is handed to a new device or group.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aPanIdA    The PAN ID of the first network.
+ * @param[in]  aPanIdB    The PAN ID of the second network.
+ *
+ * @retval OT_ERROR_NONE          The link exists now (it is not an error to add it again).
+ * @retval OT_ERROR_INVALID_ARGS  @p aPanIdA and @p aPanIdB are the same network.
+ * @retval OT_ERROR_NOT_FOUND     A PAN ID is neither the router's own nor in the PAN ID list.
+ */
+otError otThreadAddPanLink(otInstance *aInstance, otPanId aPanIdA, otPanId aPanIdB);
+
+/**
+ * Removes the link between two networks of a Multi-PAN router.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aPanIdA    The PAN ID of the first network.
+ * @param[in]  aPanIdB    The PAN ID of the second network.
+ *
+ * @retval OT_ERROR_NONE       The link was removed.
+ * @retval OT_ERROR_NOT_FOUND  There is no such link.
+ */
+otError otThreadRemovePanLink(otInstance *aInstance, otPanId aPanIdA, otPanId aPanIdB);
+
+/**
+ * Removes all links between the networks of a Multi-PAN router.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ */
+void otThreadClearPanLinks(otInstance *aInstance);
+
+/**
+ * Gets the next link between two networks of a Multi-PAN router.
+ *
+ * Each link is reported once.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]      aInstance  A pointer to an OpenThread instance.
+ * @param[in,out]  aIterator  A pointer to the iterator. Set it to `OT_PAN_LINK_ITERATOR_INIT` to get the first link.
+ * @param[out]     aPanIdA    A pointer to return the PAN ID of the first network of the link.
+ * @param[out]     aPanIdB    A pointer to return the PAN ID of the second network of the link.
+ *
+ * @retval OT_ERROR_NONE       Found a link; @p aPanIdA, @p aPanIdB and @p aIterator are updated.
+ * @retval OT_ERROR_NOT_FOUND  No more links.
+ */
+otError otThreadGetNextPanLink(otInstance *aInstance, otPanLinkIterator *aIterator, otPanId *aPanIdA, otPanId *aPanIdB);
+
+/**
+ * Gets the number of packets a Multi-PAN router refused to forward because their two networks are not linked.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ *
+ * @returns The number of refused packets since start-up or since the last reset of the counter.
+ */
+uint32_t otThreadGetPanLinkRefusedCount(otInstance *aInstance);
+
+/**
+ * Resets the number of packets refused for lack of a link to zero.
+ *
+ * Requires `OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ */
+void otThreadResetPanLinkRefusedCount(otInstance *aInstance);
+
+/**
  * @}
  */
 

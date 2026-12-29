@@ -403,4 +403,37 @@ void otThreadGetNextHopAndPathCost(otInstance *aInstance,
         (aPathCost != nullptr) ? *aPathCost : pathcost);
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+otError otThreadAddPanLink(otInstance *aInstance, otPanId aPanIdA, otPanId aPanIdB)
+{
+    return AsCoreType(aInstance).Get<PanLinkTable>().AddLink(aPanIdA, aPanIdB);
+}
+
+otError otThreadRemovePanLink(otInstance *aInstance, otPanId aPanIdA, otPanId aPanIdB)
+{
+    return AsCoreType(aInstance).Get<PanLinkTable>().RemoveLink(aPanIdA, aPanIdB);
+}
+
+void otThreadClearPanLinks(otInstance *aInstance) { AsCoreType(aInstance).Get<PanLinkTable>().ClearAllLinks(); }
+
+otError otThreadGetNextPanLink(otInstance *aInstance, otPanLinkIterator *aIterator, otPanId *aPanIdA, otPanId *aPanIdB)
+{
+    AssertPointerIsNotNull(aIterator);
+    AssertPointerIsNotNull(aPanIdA);
+    AssertPointerIsNotNull(aPanIdB);
+
+    return AsCoreType(aInstance).Get<PanLinkTable>().GetNextLink(*aIterator, *aPanIdA, *aPanIdB);
+}
+
+uint32_t otThreadGetPanLinkRefusedCount(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<PanLinkTable>().GetRefusedCount();
+}
+
+void otThreadResetPanLinkRefusedCount(otInstance *aInstance)
+{
+    AsCoreType(aInstance).Get<PanLinkTable>().ResetRefusedCount();
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 #endif // OPENTHREAD_FTD

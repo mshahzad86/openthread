@@ -333,6 +333,21 @@ otError otCommissionerRemoveGroupMember(otInstance *aInstance, const otExtAddres
 otError otCommissionerDeleteGroup(otInstance *aInstance, uint8_t aGroupId);
 
 /**
+ * Gets the PAN ID bound to a group.
+ *
+ * A group gets its PAN when its first member is added as a Joiner.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aGroupId   The Group ID. Must be non-zero.
+ * @param[out] aPanId     A pointer to return the PAN ID bound to the group.
+ *
+ * @retval OT_ERROR_NONE          Successfully got the PAN ID.
+ * @retval OT_ERROR_INVALID_ARGS  @p aGroupId is the reserved "no group" value (0).
+ * @retval OT_ERROR_NOT_FOUND     @p aGroupId has no PAN binding (no member has been added yet).
+ */
+otError otCommissionerGetGroupPanId(otInstance *aInstance, uint8_t aGroupId, otPanId *aPanId);
+
+/**
  * Gets the Provisioning URL.
  *
  * @param[in]    aInstance       A pointer to an OpenThread instance.
