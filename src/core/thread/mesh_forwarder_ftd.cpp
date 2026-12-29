@@ -59,7 +59,15 @@ void MeshForwarder::DetermineDirectOrIndirectTx(Message &aMessage)
             // children using indirect transmissions.
             if (destination.IsLinkLocalMulticast() || ip6Header.GetNextHeader() == Ip6::kProtoHopOpts)
             {
-                aMessage.SetDirectTransmission();
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+                // Multi-PAN: a multicast forwarded for a device is not
+                // broadcast at all when no PAN it may go to has an
+                // rx-on child (see `SelectFirstBroadcastPanId()`).
+                if (IsInPanScope(aMessage, Get<Mac::Mac>().GetPanId()) || (FindNextBroadcastPanId(aMessage, 0) != 0))
+#endif
+                {
+                    aMessage.SetDirectTransmission();
+                }
             }
 
             if (aMessage.GetSubType() != Message::kSubTypeMplRetransmission)
@@ -74,6 +82,16 @@ void MeshForwarder::DetermineDirectOrIndirectTx(Message &aMessage)
 
                 for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValidOrRestoring))
                 {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+                    // Multi-PAN: a multicast forwarded for a device
+                    // goes to the sleepy children of the sender's
+                    // network and of the networks linked to it.
+                    if (!IsInPanScope(aMessage, child.GetPanIdOr(Get<Mac::Mac>().GetPanId())))
+                    {
+                        continue;
+                    }
+#endif
+
                     if (!child.IsRxOnWhenIdle() && (destinedForAll || child.HasIp6Address(destination)) &&
                         !child.HasIp6Address(ip6Header.GetSource()))
                     {
@@ -852,14 +870,19 @@ bool MeshForwarder::IsMultiPanBroadcast(const Message &aMessage, const Mac::Addr
            !aMessage.IsSubTypeMle() && Get<Mle::Mle>().IsRouterOrLeader();
 }
 
-Mac::PanId MeshForwarder::FindNextBroadcastPanId(Mac::PanId aPanId) const
+Mac::PanId MeshForwarder::FindNextBroadcastPanId(const Message &aMessage, Mac::PanId aPanId) const
 {
-    // Finds the PAN of the next broadcast copy after the one on
-    // `aPanId` (zero for the copy on the router's own PAN): the
-    // lowest PAN ID above `aPanId` among the PANs of rx-on children,
-    // other than the router's own PAN. Copies go out in increasing
-    // PAN ID order, so each PAN gets one copy even if the child table
-    // changes between copies. Returns zero if there is none.
+    // Finds the PAN of the next broadcast copy of `aMessage` after
+    // the one on `aPanId` (zero for the copy on the router's own
+    // PAN): the lowest PAN ID above `aPanId` among the PANs of rx-on
+    // children, other than the router's own PAN. Copies go out in
+    // increasing PAN ID order, so each PAN gets one copy even if the
+    // child table changes between copies. Returns zero if there is
+    // none.
+    //
+    // A multicast forwarded for a device gets copies only on the
+    // sender's network and on the networks linked to it. A multicast
+    // of the router itself goes to every PAN.
 
     Mac::PanId ownPanId  = Get<Mac::Mac>().GetPanId();
     Mac::PanId nextPanId = 0;
@@ -874,6 +897,11 @@ Mac::PanId MeshForwarder::FindNextBroadcastPanId(Mac::PanId aPanId) const
         }
 
         if (!Get<Mac::Mac>().IsPanIdInList(childPanId))
+        {
+            continue;
+        }
+
+        if (!IsInPanScope(aMessage, childPanId))
         {
             continue;
         }
@@ -937,6 +965,45 @@ Mac::PanId MeshForwarder::DetermineDestPanId(uint16_t aMeshDest) const
     }
 
     return panId;
+}
+
+Error MeshForwarder::SelectFirstBroadcastPanId(Message &aMessage)
+{
+    // Chooses the PAN of the first broadcast copy of `aMessage`. The
+    // copy on the router's own PAN comes first (broadcast PAN zero).
+    // A multicast forwarded for a device whose network is not linked
+    // to the main network skips that copy and starts on the first PAN
+    // it may go to. If there is none, there is nothing to send.
+
+    Error      error = kErrorNone;
+    Mac::PanId panId;
+
+    VerifyOrExit((aMessage.GetOffset() == 0) && (aMessage.GetBroadcastPanId() == 0));
+    VerifyOrExit(!IsInPanScope(aMessage, Get<Mac::Mac>().GetPanId()));
+
+    panId = FindNextBroadcastPanId(aMessage, 0);
+    VerifyOrExit(panId != 0, error = kErrorDrop);
+
+    aMessage.SetBroadcastPanId(panId);
+
+    // `ScheduleTransmissionTask()` resets the tx status only for the
+    // copy on the router's own PAN, which this message does not have.
+    aMessage.SetTxSuccess(true);
+
+exit:
+    return error;
+}
+
+bool MeshForwarder::IsInPanScope(const Message &aMessage, Mac::PanId aDstPanId) const
+{
+    // Indicates whether `aMessage` may go to the network `aDstPanId`.
+    // A message of this device (origin PAN zero) may go anywhere. A
+    // message forwarded for a device may go to the sender's network
+    // and to the networks linked to it.
+
+    Mac::PanId srcPanId = aMessage.GetOriginPanId();
+
+    return (srcPanId == 0) || Get<PanLinkTable>().IsAllowed(srcPanId, aDstPanId);
 }
 
 bool MeshForwarder::CheckPanLink(Mac::PanId aSrcPanId, Mac::PanId aDstPanId)

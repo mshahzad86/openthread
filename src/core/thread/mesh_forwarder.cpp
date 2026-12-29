@@ -655,6 +655,13 @@ Error MeshForwarder::UpdateIp6Route(Message &aMessage)
         else
         {
             mMacAddrs.mDestination.SetShort(Mac::kShortAddrBroadcast);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+            if (IsMultiPanBroadcast(aMessage, mMacAddrs.mDestination))
+            {
+                error = SelectFirstBroadcastPanId(aMessage);
+            }
+#endif
         }
     }
     else if (ip6Header.GetDestination().IsLinkLocalUnicast())
@@ -964,7 +971,7 @@ void MeshForwarder::UpdateSendMessage(Error aFrameTxError, Mac::Address &aMacDes
     // message again on the next PAN that has an rx-on child.
     if (IsMultiPanBroadcast(*mSendMessage, aMacDest))
     {
-        Mac::PanId nextPanId = FindNextBroadcastPanId(mSendMessage->GetBroadcastPanId());
+        Mac::PanId nextPanId = FindNextBroadcastPanId(*mSendMessage, mSendMessage->GetBroadcastPanId());
 
         if (nextPanId != 0)
         {

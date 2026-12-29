@@ -501,7 +501,9 @@ private:
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     bool       IsMultiPanBroadcast(const Message &aMessage, const Mac::Address &aMacDest) const;
-    Mac::PanId FindNextBroadcastPanId(Mac::PanId aPanId) const;
+    Mac::PanId FindNextBroadcastPanId(const Message &aMessage, Mac::PanId aPanId) const;
+    Error      SelectFirstBroadcastPanId(Message &aMessage);
+    bool       IsInPanScope(const Message &aMessage, Mac::PanId aDstPanId) const;
     Mac::PanId DetermineSenderPanId(const Mac::Address &aMacSource) const;
     Mac::PanId DetermineDestPanId(uint16_t aMeshDest) const;
     bool       CheckPanLink(Mac::PanId aSrcPanId, Mac::PanId aDstPanId);
