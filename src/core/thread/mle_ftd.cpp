@@ -1982,6 +1982,20 @@ Error Mle::ProcessAddressRegistrationTlv(RxInfo &aRxInfo, Child &aChild)
             SuccessOrExit(error = aRxInfo.mMessage.ReadAndAdvance(offsetRange, address));
         }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Multi-PAN: a child cannot take over an address that this
+        // router or a device of another network holds. The first
+        // holder keeps it. (Inside one network the last registration
+        // wins, as in stock Thread, see below.)
+        if (!address.IsMulticast() &&
+            mChildTable.IsAddressHeldOutsideNetwork(address, aChild.GetPanIdOr(Get<Mac::Mac>().GetPanId())))
+        {
+            LogWarn("Multi-PAN: child 0x%04x may not register %s, held on another network", aChild.GetRloc16(),
+                    address.ToString().AsCString());
+            continue;
+        }
+#endif
+
         error = aChild.AddIp6Address(address);
 
         if (error == kErrorNone)
