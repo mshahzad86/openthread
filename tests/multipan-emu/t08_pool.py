@@ -1,7 +1,7 @@
 """Stage 2, the PAN pool: the router's own PAN is never handed out, and an empty pool makes onboarding fail.
 
 Part 1 (3 pool PANs): a, b and c take the three PANs. A fourth device is then refused, as a solo device, as the first
-member of a new group and through a wildcard joiner entry. b leaves; the next device gets b's PAN and not the router's
+member of a new group; a wildcard joiner entry is refused. b leaves; the next device gets b's PAN and not the router's
 own PAN, which is the pool's last entry and where the round-robin cursor now stands.
 Part 2 (no PAN ID list): Multi-PAN is not in use and a joiner gets the router's own PAN and key, as in stock Thread.
 """
@@ -64,14 +64,13 @@ try:
     c.check("pool empty: the grouped device does not join", net.join_once(d), False)
     r.need(f"commissioner group remove {d.eui64}")
 
-    # A wildcard joiner entry has no PAN until a device asks; the PAN is then taken from the pool.
-    mark = r.mark()
-    c.check("pool empty: a wildcard joiner entry can be added", r.cmd(f"commissioner joiner add * {PSKD}").ok)
-    c.check("pool empty: a device does not join through the wildcard entry", net.join_once(d), False)
-    c.check("pool empty: the router logs that the pool is exhausted",
-            bool(r.grep(r"PAN pool exhausted, no PAN for the next joiner", mark)))
+    # A joiner entry that names no EUI-64 is refused while a PAN ID list exists (t14_wildcard.py), so no device can
+    # get a PAN through one.
+    res = r.cmd(f"commissioner joiner add * {PSKD}")
+    c.check("pool empty: a wildcard joiner entry is refused with NotCapable", (res.ok, res.out[-1:]),
+            (False, ["Error 27: NotCapable"]))
+    c.check("pool empty: a device does not join without an entry of its own", net.join_once(d), False)
     c.check("pool empty: the device still has neither the router's PAN ID nor the router's key", not_on_main(d))
-    r.need("commissioner joiner remove *")
     c.check("pool empty: no child is on the router's own PAN", MAIN in pans_in_use(net), False)
 
     # b leaves. Its PAN is free again; the cursor of the pool stands on the router's own PAN.
