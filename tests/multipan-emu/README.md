@@ -29,3 +29,23 @@ Each emulated device is one `ot-cli` process of the OpenThread simulation platfo
 - Give each test its own `port_offset`, so tests can run at the same time.
 
 What this does not test: the nRF radio firmware, radio timing and range, and many devices sharing a real channel.
+
+## Rehearsals of the hardware test plan
+
+The tests above use simulation-platform builds. In the lab the router and the end devices are OpenThread posix hosts (`ot-cli`), each on a radio co-processor. `build.sh lab` builds that configuration for emulation: the router host of this tree with the cmake options of the lab's build script, the stock end-device host (and a second one with the management commands), each on a simulated radio co-processor (`ot-rcp`). `posix_node.py` starts one host on its co-processor and puts the host's log, which comes on a second stream, into the same transcript as its CLI output. Every `t*.py` test also runs against the router in that configuration: `MULTIPAN_ROUTER_BIN=~/multipan-emu-build/lab/router tests/multipan-emu/run_all.sh`.
+
+`hw.py` drives these devices with the command sequences of the lab's scripts (the 63-PAN dataset sent line by line, the onboarding steps, the restart that sends the dataset again, the revocation, `ping <address> <size> <count> <interval>`, UDP on port 5683, `tcp benchmark run`). The `h*.py` files run each test of the hardware plan in that form before it is run on hardware:
+
+    tests/multipan-emu/build.sh lab      # after router and stock; about 2 min
+    tests/multipan-emu/run_lab.sh        # every rehearsal below, about 12 min
+
+| Rehearsal | What it runs |
+| --- | --- |
+| `h1_links.py` | Default deny over all ordered pairs of six devices (two solo, a group of two, a sleepy device, a device on the main network with a typed-in dataset); links named by PAN ID, `group` and `main`; TCP across a link; multicast to `ff03::1` and to the all-Thread-nodes address in every link state; fragmented packets. |
+| `h3_lifecycle.py` | Links over a router restart done as in the lab, over the revocation of a PAN, and for a device that is onboarded again. With a 3-PAN dataset: the fourth device, wildcard and discerner joiner entries. |
+| `h4_mgmt.py` | Nine management requests of a pool device and the request for a router ID are refused, the same requests from the main network are served. A device that uses another device's address (`ipaddr add`, `ping -I`), takes its extended address (`extaddr`), or makes itself leader. |
+| `h5_mesh.py` | Mesh-header frames: two solo devices in mode `rdn` on pool PANs ping each other with 64 and 600 bytes across a link, and are closed without it. |
+| `h8_perf.py` | The performance scenarios that send between networks, in small: pairs, bulbs in unicast mode, flows, with and without the links they need; several devices pinging the router at once. |
+| `h9_pending.py` | A pending channel change with a link in place and a sleepy device: what each child holds before, after the change and after the switch. |
+| `h10_positions.py` | Links between PANs at positions 1, 32, 33 and 63 of the PAN ID list, over a restart. |
+
