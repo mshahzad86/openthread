@@ -346,6 +346,27 @@ bool ChildTable::HasSleepyChildWithAddress(const Ip6::Address &aIp6Address) cons
     return hasChild;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+bool ChildTable::IsAddressHeldOutsideNetwork(const Ip6::Address &aIp6Address, Mac::PanId aPanId) const
+{
+    bool       isHeld   = true;
+    Mac::PanId ownPanId = Get<Mac::Mac>().GetPanId();
+
+    VerifyOrExit(!Get<ThreadNetif>().HasUnicastAddress(aIp6Address));
+
+    for (const Child &child : mChildren)
+    {
+        VerifyOrExit(!child.IsStateValidOrRestoring() || (child.GetPanIdOr(ownPanId) == aPanId) ||
+                     !child.HasIp6Address(aIp6Address));
+    }
+
+    isHeld = false;
+
+exit:
+    return isHeld;
+}
+#endif
+
 #if OPENTHREAD_CONFIG_REFERENCE_DEVICE_ENABLE
 
 Error ChildTable::OverrideMaxChildIpAddresses(uint8_t aMaxIpAddresses)

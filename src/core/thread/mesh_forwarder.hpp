@@ -329,6 +329,7 @@ private:
             , mParsedIp6Headers(false)
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
             , mSrcPanId(Mac::kPanIdBroadcast)
+            , mSender(nullptr)
 #endif
         {
         }
@@ -346,6 +347,7 @@ private:
         bool           mParsedIp6Headers;
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
         Mac::PanId mSrcPanId; // PAN of the network of the neighbor that sent the frame.
+        Neighbor  *mSender;   // The neighbor that sent the frame, or `nullptr` if the sender is not a neighbor.
 #endif
     };
 
@@ -504,7 +506,10 @@ private:
     Mac::PanId FindNextBroadcastPanId(const Message &aMessage, Mac::PanId aPanId) const;
     Error      SelectFirstBroadcastPanId(Message &aMessage);
     bool       IsInPanScope(const Message &aMessage, Mac::PanId aDstPanId) const;
-    Mac::PanId DetermineSenderPanId(const Mac::Address &aMacSource) const;
+    Mac::PanId DetermineSenderPanId(const Mac::Address &aMacSource, Neighbor *&aSender) const;
+    Error      CheckRxSource(RxInfo &aRxInfo, const Lowpan::MeshHeader *aMeshHeader);
+    bool       IsIp6SourceAllowed(Neighbor &aSender, const Ip6::Address &aSource);
+    bool       IsFromPoolNetwork(Mac::PanId aOriginPanId) const;
     Mac::PanId DetermineDestPanId(uint16_t aMeshDest) const;
     bool       CheckPanLink(Mac::PanId aSrcPanId, Mac::PanId aDstPanId);
 #endif

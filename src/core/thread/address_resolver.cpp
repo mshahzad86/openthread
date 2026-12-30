@@ -694,6 +694,21 @@ template <> void AddressResolver::HandleTmf<kUriAddressNotify>(Coap::Msg &aMsg)
 
     LogCacheEntryChange(kEntryUpdated, kReasonReceivedNotification, *entry);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    {
+        // Multi-PAN: a child that is a full Thread device registers
+        // no addresses. The address it has just answered for is noted
+        // as held by it, so that a device of another network cannot
+        // use or register it later (the first holder keeps it).
+        Child *child = Get<ChildTable>().FindChild(rloc16, Child::kInStateValid);
+
+        if ((child != nullptr) && child->IsFullThreadDevice())
+        {
+            IgnoreError(child->AddIp6Address(target));
+        }
+    }
+#endif
+
     if (Get<Tmf::Agent>().SendAckResponse(aMsg) == kErrorNone)
     {
         LogInfo("Sent %s ack", UriToString<kUriAddressNotify>());
@@ -735,17 +750,11 @@ bool AddressResolver::IsNotificationAllowed(Mac::PanId          aOriginPanId,
     child = Get<ChildTable>().FindChild(aRloc16, Child::kInStateValid);
     VerifyOrExit((child != nullptr) && (child->GetPanIdOr(ownPanId) == aOriginPanId));
 
-    // The address is not one of this router.
-    VerifyOrExit(!Get<ThreadNetif>().HasUnicastAddress(aTarget));
-
-    // The address is not already known at a child of another network.
+    // The address is not already known at a child of another network,
+    // and neither this router nor such a child holds it.
     child = Get<ChildTable>().FindChild(aCachedRloc16, Child::kInStateValid);
     VerifyOrExit((child == nullptr) || (child->GetPanIdOr(ownPanId) == aOriginPanId));
-
-    for (const Child &other : Get<ChildTable>().Iterate(Child::kInStateValid))
-    {
-        VerifyOrExit((other.GetPanIdOr(ownPanId) == aOriginPanId) || !other.HasIp6Address(aTarget));
-    }
+    VerifyOrExit(!Get<ChildTable>().IsAddressHeldOutsideNetwork(aTarget, aOriginPanId));
 
     isAllowed = true;
 

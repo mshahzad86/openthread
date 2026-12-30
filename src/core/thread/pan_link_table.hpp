@@ -176,6 +176,16 @@ public:
     void ResetRefusedCount(void) { mRefusedCount = 0; }
 
     /**
+     * Records that a received packet was dropped because its sender wrote a source address that is not its own.
+     *
+     * @param[out] aCount  The number of packets dropped for this reason so far.
+     *
+     * @retval TRUE   A log line is due (at most one per second).
+     * @retval FALSE  A log line was written less than a second ago.
+     */
+    bool RecordSourceDrop(uint32_t &aCount);
+
+    /**
      * Updates the table for a new PAN ID list.
      *
      * MUST be called before the `KeyManager` replaces its PAN ID list. Links follow their PAN IDs to the new
@@ -218,6 +228,9 @@ private:
     uint32_t  mRefusedCount;
     TimeMilli mLastRefusalLogTime;
     bool      mHasLoggedRefusal;
+    uint32_t  mSourceDropCount;
+    TimeMilli mLastSourceDropLogTime;
+    bool      mHasLoggedSourceDrop;
 };
 
 } // namespace ot

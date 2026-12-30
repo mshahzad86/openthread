@@ -299,6 +299,25 @@ public:
      */
     bool HasSleepyChildWithAddress(const Ip6::Address &aIp6Address) const;
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Indicates whether an IPv6 address is held by this router or by a child (in states valid or restoring) of a
+     * network other than a given one (Multi-PAN).
+     *
+     * A child holds the addresses it has registered. A child that is a full Thread device registers none; it holds
+     * the addresses it was seen to use.
+     *
+     * A device may not use or take an address that a device of another network holds: the first holder keeps it.
+     *
+     * @param[in]  aIp6Address  An IPv6 unicast address.
+     * @param[in]  aPanId       The PAN ID of the network that asks.
+     *
+     * @retval TRUE   If this router or a child on a PAN other than @p aPanId holds @p aIp6Address.
+     * @retval FALSE  If no one outside the network @p aPanId holds @p aIp6Address.
+     */
+    bool IsAddressHeldOutsideNetwork(const Ip6::Address &aIp6Address, Mac::PanId aPanId) const;
+#endif
+
     /**
      * Indicates whether the child table contains a given `Neighbor` instance.
      *

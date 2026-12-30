@@ -1108,7 +1108,14 @@ void MeshForwarder::HandleReceivedFrame(Mac::RxFrame::ParseInfo &aFrameInfo)
     // Multi-PAN: the sender's network is taken here, from the address
     // the frame was authenticated with. `HandleMesh()` replaces the
     // addresses by those of the mesh header, which the sender writes.
-    rxInfo.mSrcPanId = DetermineSenderPanId(rxInfo.mMacAddrs.mSource);
+    rxInfo.mSrcPanId = DetermineSenderPanId(rxInfo.mMacAddrs.mSource, rxInfo.mSender);
+
+    // A frame with a mesh header is checked in `HandleMesh()`, where
+    // the header is read.
+    if (!Lowpan::MeshHeader::IsMeshHeader(rxInfo.mFrameData))
+    {
+        SuccessOrExit(error = CheckRxSource(rxInfo, /* aMeshHeader */ nullptr));
+    }
 #endif
 
     Get<SupervisionListener>().UpdateOnReceive(rxInfo.mMacAddrs.mSource, rxInfo.IsLinkSecurityEnabled());

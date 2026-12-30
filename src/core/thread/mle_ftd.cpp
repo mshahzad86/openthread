@@ -2139,6 +2139,15 @@ void Mle::HandleChildIdRequest(RxInfo &aRxInfo)
     {
         SuccessOrExit(error = ProcessAddressRegistrationTlv(aRxInfo, *child));
     }
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    else
+    {
+        // A full Thread device registers no addresses. The ones noted
+        // for it while it was attached (see `MeshForwarder`) are
+        // forgotten when it attaches again.
+        child->ClearIp6Addresses();
+    }
+#endif
 
     router = mRouterTable.FindRouter(extAddr);
 

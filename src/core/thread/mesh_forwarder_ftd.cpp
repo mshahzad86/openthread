@@ -582,6 +582,13 @@ void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
     aRxInfo.mMacAddrs.mSource.SetShort(meshHeader.GetSource());
     aRxInfo.mMacAddrs.mDestination.SetShort(meshHeader.GetDestination());
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Multi-PAN: the mesh header source and the IPv6 source address
+    // are written by the sender. They are checked before anything is
+    // learned from them (the address cache, a child that has moved).
+    SuccessOrExit(error = CheckRxSource(aRxInfo, &meshHeader));
+#endif
+
     UpdateEidRlocCacheAndStaleChild(aRxInfo);
 
     if (Get<Mle::Mle>().HasRloc16(aRxInfo.GetDstAddr().GetShort()) ||
@@ -915,7 +922,7 @@ Mac::PanId MeshForwarder::FindNextBroadcastPanId(const Message &aMessage, Mac::P
     return nextPanId;
 }
 
-Mac::PanId MeshForwarder::DetermineSenderPanId(const Mac::Address &aMacSource) const
+Mac::PanId MeshForwarder::DetermineSenderPanId(const Mac::Address &aMacSource, Neighbor *&aSender) const
 {
     // Determines the network of the neighbor that sent a received
     // frame, as the PAN ID of that network.
@@ -927,21 +934,163 @@ Mac::PanId MeshForwarder::DetermineSenderPanId(const Mac::Address &aMacSource) c
     // on the router's own PAN (the main network). A sender that is
     // not a neighbor is on no network.
 
-    Mac::PanId      panId = PanLinkTable::kPanIdNone;
-    const Neighbor *neighbor;
+    Mac::PanId panId = PanLinkTable::kPanIdNone;
 
-    neighbor = Get<NeighborTable>().FindNeighbor(aMacSource, Neighbor::kInStateAnyExceptInvalid);
-    VerifyOrExit(neighbor != nullptr);
+    aSender = Get<NeighborTable>().FindNeighbor(aMacSource, Neighbor::kInStateAnyExceptInvalid);
+    VerifyOrExit(aSender != nullptr);
 
     panId = Get<Mac::Mac>().GetPanId();
 
-    if (Get<ChildTable>().Contains(*neighbor))
+    if (Get<ChildTable>().Contains(*aSender))
     {
-        panId = static_cast<const Child *>(neighbor)->GetPanIdOr(panId);
+        panId = static_cast<const Child *>(aSender)->GetPanIdOr(panId);
     }
 
 exit:
     return panId;
+}
+
+bool MeshForwarder::IsFromPoolNetwork(Mac::PanId aOriginPanId) const
+{
+    // Indicates whether a message came from a network on a pool PAN:
+    // not a message of this device (zero), not one of the main
+    // network, and not one of a sender that is on no network.
+
+    return (aOriginPanId != 0) && (aOriginPanId != Get<Mac::Mac>().GetPanId()) &&
+           (aOriginPanId != PanLinkTable::kPanIdNone);
+}
+
+Error MeshForwarder::CheckRxSource(RxInfo &aRxInfo, const Lowpan::MeshHeader *aMeshHeader)
+{
+    // Checks the source addresses that the sender of a received frame
+    // wrote itself: the source of the mesh header, if there is one,
+    // and the IPv6 source address, if the frame holds an IPv6 header
+    // (every frame but the later fragments of a packet).
+    //
+    // The router knows who sent the frame from the key that secured
+    // it (`aRxInfo.mSender`). Without this check a device could send a
+    // packet in the name of a device of another network: the reply
+    // then goes to that device, and the router itself would take the
+    // packet as a sign that the other device has moved, and learn a
+    // wrong place for its address.
+    //
+    // Frames without link security are not checked: they are MLE and
+    // joining messages, which have their own security, and nothing
+    // else is taken from them.
+
+    Error     error  = kErrorNone;
+    Neighbor *sender = aRxInfo.mSender;
+    uint32_t  count;
+
+    VerifyOrExit((sender != nullptr) && aRxInfo.IsLinkSecurityEnabled());
+
+    if (aMeshHeader != nullptr)
+    {
+        // A child sends for itself only. Another router sends for
+        // itself and for the devices behind it, never for this router
+        // or its children.
+        bool isAllowed = Get<ChildTable>().Contains(*sender)
+                             ? (aMeshHeader->GetSource() == sender->GetRloc16())
+                             : !Get<Mle::Mle>().HasMatchingRouterIdWith(aMeshHeader->GetSource());
+
+        if (!isAllowed)
+        {
+            if (Get<PanLinkTable>().RecordSourceDrop(count))
+            {
+                LogWarn(
+                    "Multi-PAN: frame of 0x%04x (PAN 0x%04x) dropped, mesh source 0x%04x not its own (%lu in total)",
+                    sender->GetRloc16(), aRxInfo.mSrcPanId, aMeshHeader->GetSource(), ToUlong(count));
+            }
+
+            ExitNow(error = kErrorDrop);
+        }
+    }
+
+    SuccessOrExit(aRxInfo.ParseIp6Headers());
+
+    if (!IsIp6SourceAllowed(*sender, aRxInfo.mIp6Headers.GetSourceAddress()))
+    {
+        if (Get<PanLinkTable>().RecordSourceDrop(count))
+        {
+            // Kept short: a log line holds about 150 characters.
+            LogWarn("Multi-PAN: packet of 0x%04x (PAN 0x%04x) dropped, source %s not its own (%lu in total)",
+                    sender->GetRloc16(), aRxInfo.mSrcPanId,
+                    aRxInfo.mIp6Headers.GetSourceAddress().ToString().AsCString(), ToUlong(count));
+        }
+
+        ExitNow(error = kErrorDrop);
+    }
+
+exit:
+    return error;
+}
+
+bool MeshForwarder::IsIp6SourceAllowed(Neighbor &aSender, const Ip6::Address &aSource)
+{
+    // Indicates whether the neighbor `aSender` may send a packet with
+    // the IPv6 source address `aSource`.
+    //
+    // A child may use:
+    //  - its link-local address (from its extended address);
+    //  - its RLOC;
+    //  - an address it has registered (a minimal device registers all
+    //    its other addresses with its parent);
+    //  - if it is a full Thread device, which registers nothing, any
+    //    other address that neither this router nor a child of
+    //    another network holds. The address is then noted as held by
+    //    this child, so the first holder keeps it.
+    //
+    // Another router is on the main network and sends for the devices
+    // behind it. It may use any address that is not one of this
+    // router or of a child of this router on a pool PAN.
+
+    bool       isAllowed = false;
+    Mac::PanId ownPanId  = Get<Mac::Mac>().GetPanId();
+    bool       isChild   = Get<ChildTable>().Contains(aSender);
+    Child     *child     = isChild ? static_cast<Child *>(&aSender) : nullptr;
+    Mac::PanId senderPan = isChild ? child->GetPanIdOr(ownPanId) : ownPanId;
+
+    VerifyOrExit(!aSource.IsUnspecified() && !aSource.IsMulticast() && !aSource.IsLoopback());
+
+    if (aSource.IsLinkLocalUnicast())
+    {
+        Mac::ExtAddress extAddress;
+
+        extAddress.SetFromIid(aSource.GetIid());
+        ExitNow(isAllowed = (extAddress == aSender.GetExtAddress()));
+    }
+
+    if (Get<Mle::Mle>().IsMeshLocalAddress(aSource) && aSource.GetIid().IsLocator())
+    {
+        uint16_t locator = aSource.GetIid().GetLocator();
+
+        // An anycast locator is never a source address.
+        VerifyOrExit(aSource.GetIid().IsRoutingLocator());
+        ExitNow(isAllowed =
+                    isChild ? (locator == aSender.GetRloc16()) : !Get<Mle::Mle>().HasMatchingRouterIdWith(locator));
+    }
+
+    if (isChild)
+    {
+        if (child->HasIp6Address(aSource))
+        {
+            ExitNow(isAllowed = true);
+        }
+
+        VerifyOrExit(child->IsFullThreadDevice());
+    }
+
+    VerifyOrExit(!Get<ChildTable>().IsAddressHeldOutsideNetwork(aSource, senderPan));
+
+    isAllowed = true;
+
+    if (isChild)
+    {
+        IgnoreError(child->AddIp6Address(aSource));
+    }
+
+exit:
+    return isAllowed;
 }
 
 Mac::PanId MeshForwarder::DetermineDestPanId(uint16_t aMeshDest) const

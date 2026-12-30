@@ -46,6 +46,9 @@ PanLinkTable::PanLinkTable(Instance &aInstance)
     , mRefusedCount(0)
     , mLastRefusalLogTime(0)
     , mHasLoggedRefusal(false)
+    , mSourceDropCount(0)
+    , mLastSourceDropLogTime(0)
+    , mHasLoggedSourceDrop(false)
 {
     ClearAllBytes(mRows);
 }
@@ -231,6 +234,22 @@ void PanLinkTable::RecordRefusal(Mac::PanId aSrcPanId, Mac::PanId aDstPanId)
 
 exit:
     return;
+}
+
+bool PanLinkTable::RecordSourceDrop(uint32_t &aCount)
+{
+    TimeMilli now      = TimerMilli::GetNow();
+    bool      isLogDue = !mHasLoggedSourceDrop || (now - mLastSourceDropLogTime >= kRefusalLogInterval);
+
+    aCount = ++mSourceDropCount;
+
+    if (isLogDue)
+    {
+        mHasLoggedSourceDrop   = true;
+        mLastSourceDropLogTime = now;
+    }
+
+    return isLogDue;
 }
 
 void PanLinkTable::HandlePanIdListChange(const otPanIdList &aNewPanIds)
