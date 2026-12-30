@@ -2905,6 +2905,7 @@ Error Mle::SendPerPanDiscoveryResponses(const Ip6::Address &aDestination, const 
         MeshCoP::SteeringData steeringData;
         uint8_t               numJoiners = commissioner.ComputeBloomFilterForPan(pans[i], steeringData);
 
+        OT_UNUSED_VARIABLE(numJoiners);
         LogMultiPan("DiscoveryResponse: PAN 0x%04x filter for %u joiners", pans[i], numJoiners);
 
         SuccessOrExit(error = SendDiscoveryResponse(aDestination, aInfo, pans[i], &steeringData));

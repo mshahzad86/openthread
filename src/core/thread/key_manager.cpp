@@ -877,6 +877,7 @@ void KeyManager::ApplyGroupBindings(void)
 
         // A binding whose PAN is not in the pool (yet) is kept in the
         // list, so it applies again once the PAN is back.
+        OT_UNUSED_VARIABLE(applied);
         LogMultiPan("Group binding: group %u -> PAN 0x%04x%s", binding.mGroupId, binding.mPanId,
                     applied ? "" : " (PAN not in pool, kept)");
     }

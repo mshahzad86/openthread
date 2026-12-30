@@ -229,6 +229,9 @@ void PanLinkTable::RecordRefusal(Mac::PanId aSrcPanId, Mac::PanId aDstPanId)
 {
     TimeMilli now = TimerMilli::GetNow();
 
+    OT_UNUSED_VARIABLE(aSrcPanId);
+    OT_UNUSED_VARIABLE(aDstPanId);
+
     mRefusedCount++;
 
     VerifyOrExit(!mHasLoggedRefusal || (now - mLastRefusalLogTime >= kRefusalLogInterval));
