@@ -29,6 +29,7 @@ run_group()
 # t07 runs t01 twice itself, so t01 is not started here.
 run_group t03_unicast t04_multicast t05_lifecycle
 run_group t06_mesh t07_regression t08_pool
-run_group t09_tmf t10_addrquery
+run_group t09_tmf t10_addrquery t11_source
+run_group t12_takeover
 grep -h -A2 '^FAIL' "$LOGS"/t*.log
 exit $failed

@@ -165,9 +165,11 @@ class Node:
     def addr(self, kind="mleid"):
         return self.get(f"ipaddr {kind}")
 
-    def ping(self, addr, count=3, size=16, interval=0.5, timeout=1.0):
-        """Returns (sent, received)."""
-        r = self.cmd(f"ping {addr} {size} {count} {interval} 64 {timeout}", timeout=count * (interval + timeout) + 10)
+    def ping(self, addr, count=3, size=16, interval=0.5, timeout=1.0, src=None):
+        """Returns (sent, received). `src` sets the IPv6 source address (`ping -I`)."""
+        opt = f"-I {src} " if src else ""
+        r = self.cmd(f"ping {opt}{addr} {size} {count} {interval} 64 {timeout}",
+                     timeout=count * (interval + timeout) + 10)
         for text in r.out:
             m = re.search(r"(\d+) packets transmitted, (\d+) packets received", text)
             if m:
@@ -193,6 +195,10 @@ class Node:
 
     def udp_send(self, addr, token, port=5000):
         return self.cmd(f"udp send {addr} {port} {token}").ok
+
+    def got_icmp(self, since=0):
+        """True if this node's log shows a received ICMPv6 message (echo request, echo reply or error)."""
+        return bool(self.grep(r"Received IPv6 ICMP6 msg", since))
 
     def got(self, token, since=0):
         """True if this node printed a received UDP datagram whose payload is `token`."""

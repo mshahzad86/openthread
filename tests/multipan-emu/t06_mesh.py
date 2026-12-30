@@ -8,7 +8,8 @@ the router's own PAN (the main network), started after the joining is done.
 Stage 2: a mesh-header frame for a full-Thread-device child on a pool PAN is sent on that child's PAN. It used to go
 out on the router's own PAN, where the child could not read it, and the two allowed cases were notes; they are checks
 now. Stage 2 also changed one earlier result: r2 gets no answer to its address query for a device of a network that is
-not linked, so it sends nothing that could be refused.
+not linked, so it sends nothing that could be refused. Nor does the router's own address query for a packet of a
+minimal device go to a network that is not linked.
 """
 import os, shutil, sys, time
 
@@ -101,15 +102,17 @@ try:
     c.check("no links: a -> r2 not delivered", net.udp_reach(a, ml["r2"], L, wait=3), [])
     c.check("no links: r2 -> a not delivered", net.udp_reach(r2, ml["a"], L, wait=3), [])
     c.check("no links: f1 -> r2 (mesh header to another router) not delivered", net.udp_reach(f1, rl["r2"], L), [])
-    c.check("no links: the packets of a and f1 were refused and counted; r2 found no address to send to",
-            net.refused() - before, 2)
-    c.check("no links: r2 -> a by RLOC address not delivered, refused and counted",
-            (net.udp_reach(r2, rl["a"], L), net.refused() - before), ([], 3))
+    c.check("no links: only the packet of f1 was refused and counted; the router's address query for a's packet "
+            "does not go to the main network, and r2 found no address to send to", net.refused() - before, 1)
+    c.check("no links: a -> r2 and r2 -> a by RLOC address not delivered, refused and counted",
+            (net.udp_reach(a, rl["r2"], L), net.udp_reach(r2, rl["a"], L), net.refused() - before), ([], [], 3))
     c.check("no links: ff03::1 from r2 reaches the router only", net.udp_reach(r2, "ff03::1", L, wait=3.5), ["router"])
     c.check("no links: ff03::1 from a reaches the router only", net.udp_reach(a, "ff03::1", L, wait=3.5), ["router"])
 
     r.need(f"panlink add main {pan['a']}")
-    c.check("link main-a: a -> r2 delivered", net.udp_reach(a, ml["r2"], L, wait=3), ["r2"])
+    c.check("link main-a: a -> r2 delivered at once (the router asks for r2's address again)",
+            net.udp_reach(a, ml["r2"], L, wait=3), ["r2"])
+    time.sleep(16)  # r2 is a stock device: after its query with no answer it waits 15 s before it asks again
     c.check("link main-a: r2 -> a delivered", net.udp_reach(r2, ml["a"], L, wait=3), ["a"])
     c.check("link main-a: ping a -> r2", a.ping(ml["r2"], count=3, timeout=2)[1], 3)
     c.check("link main-a: ff03::1 from r2 reaches a and the router", net.udp_reach(r2, "ff03::1", L, wait=3.5),
