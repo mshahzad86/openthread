@@ -429,6 +429,18 @@ Error Commissioner::AddJoiner(const Mac::ExtAddress *aEui64,
 
     VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // With a PAN ID list every joiner entry is bound to one PAN when it is added, and its joiner is
+    // entrusted with the key of that PAN only. An entry without an EUI-64 (the wildcard `*` or a
+    // discerner) cannot be bound: its joiner would be entrusted with the key of the PAN its frames
+    // came in on, and the joiner writes that PAN ID itself. Such an entry is refused.
+    if ((aEui64 == nullptr) && (Get<KeyManager>().GetPanIdCount() > 0))
+    {
+        LogWarn("Multi-PAN: joiner entry without an EUI-64 refused, it cannot be bound to a PAN");
+        ExitNow(error = kErrorNotCapable);
+    }
+#endif
+
     if (aDiscerner != nullptr)
     {
         VerifyOrExit(aDiscerner->IsValid(), error = kErrorInvalidArgs);
@@ -1476,6 +1488,14 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
         VerifyOrExit(joiner != nullptr);
 
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        if ((joiner->mAssignedPanId == kNoAssignedPanId) && (Get<KeyManager>().GetPanIdCount() > 0))
+        {
+            // An entry that is bound to no PAN (added before the PAN ID list existed, or left
+            // without a PAN when its group was deleted) is not used while a PAN ID list exists.
+            LogWarn("Multi-PAN: joiner entry is bound to no PAN, session not started");
+            ExitNow();
+        }
+
         if ((joiner->mAssignedPanId != kNoAssignedPanId) && UsePerPanDiscovery())
         {
             // Per-PAN Discovery Responses: each joiner adopted the PAN whose steering data

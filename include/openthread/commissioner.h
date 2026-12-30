@@ -218,6 +218,8 @@ otError otCommissionerSetId(otInstance *aInstance, const char *aId);
  * @retval OT_ERROR_NO_BUFS       No buffers available to add the Joiner.
  * @retval OT_ERROR_INVALID_ARGS  @p aEui64 or @p aPskd is invalid.
  * @retval OT_ERROR_INVALID_STATE The commissioner is not active.
+ * @retval OT_ERROR_NOT_CAPABLE  @p aEui64 is NULL and the Active Dataset has a Multi-PAN PAN ID list
+ *                               (`OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`): the entry cannot be bound to one PAN.
  *
  * @note Only use this after successfully starting the Commissioner role with otCommissionerStart().
  */
@@ -238,6 +240,8 @@ otError otCommissionerAddJoiner(otInstance         *aInstance,
  * @retval OT_ERROR_NO_BUFS       No buffers available to add the Joiner.
  * @retval OT_ERROR_INVALID_ARGS  @p aDiscerner or @p aPskd is invalid.
  * @retval OT_ERROR_INVALID_STATE The commissioner is not active.
+ * @retval OT_ERROR_NOT_CAPABLE  The Active Dataset has a Multi-PAN PAN ID list
+ *                               (`OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`): the entry cannot be bound to one PAN.
  *
  * @note Only use this after successfully starting the Commissioner role with otCommissionerStart().
  */

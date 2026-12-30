@@ -106,6 +106,13 @@ Done
 Done
 ```
 
+With Multi-PAN (`OPENTHREAD_CONFIG_MULTI_PAN_ENABLE`) and a PAN ID list in the Active Dataset, an entry must name an EUI-64. The wildcard `*` and a discerner are refused, because such an entry cannot be bound to one PAN when it is added:
+
+```bash
+> commissioner joiner add * J01NME
+Error 27: NotCapable
+```
+
 ### joiner remove
 
 Usage: `commissioner joiner remove <eui64>|<discerner>`
