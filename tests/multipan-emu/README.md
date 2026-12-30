@@ -18,6 +18,7 @@ Each emulated device is one `ot-cli` process of the OpenThread simulation platfo
 | `t10_addrquery.py` | The router answers an address query for a child only when the asker's network is the child's network or is linked to it, for askers on pool PANs and on the main network. |
 | `t11_source.py` | A device cannot send in the name of a device of another network: it adds that device's address (`ipaddr add`) and pings from it (`ping -I`); the router drops the packets and nothing reaches the other device, from the router or from a device linked to both. The router's own address queries follow the links of the packet they are sent for. No error comes back for an RLOC16 that does not exist. |
 | `t12_takeover.py` | A device cannot take over an address that the router or a device of another network holds; the first holder keeps it until it gives it up. Inside one network the last registration wins, as in stock Thread. |
+| `t13_entry.py` | A device that attaches on its own network with the extended address of a child of another network (`extaddr`) gets a child entry of its own: no RLOC16, address or link of the other device passes to it, and the other device gets its entry back when it attaches again. A full Thread device on a pool PAN that makes itself leader (`leaderweight 255`, `state leader`) is ignored by the router. |
 
 `t03` and later print `PASS` or `FAIL` for each check, end with `RESULT n of m checks passed`, write `result.json` in their run folder and exit with 1 if a check failed.
 
