@@ -419,7 +419,15 @@ Error MeshForwarder::UpdateIp6RouteFtd(const Ip6::Header &aIp6Header, Message &a
     }
     else if (Get<Ip6::Ip6>().IsOnLink(aIp6Header.GetDestination()))
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // Multi-PAN: an Address Query sent to find the destination of
+        // a packet goes where that packet may go, not to every
+        // network.
+        SuccessOrExit(
+            error = Get<AddressResolver>().Resolve(aIp6Header.GetDestination(), mMeshDest, aMessage.GetOriginPanId()));
+#else
         SuccessOrExit(error = Get<AddressResolver>().Resolve(aIp6Header.GetDestination(), mMeshDest));
+#endif
     }
     else
     {
@@ -478,7 +486,11 @@ void MeshForwarder::CheckReachabilityToSendIcmpError(const Message &aMessage, co
 
     if (!IsReachable(aMacAddrs.mDestination.GetShort(), ip6Headers.GetIp6Header()))
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        SendDestinationUnreachable(aMacAddrs.mSource.GetShort(), ip6Headers, aMessage.GetOriginPanId());
+#else
         SendDestinationUnreachable(aMacAddrs.mSource.GetShort(), ip6Headers);
+#endif
     }
 
 exit:
@@ -509,7 +521,11 @@ Error MeshForwarder::CheckReachabilityToSendIcmpError(RxInfo &aRxInfo)
 
     if (!IsReachable(aRxInfo.GetDstAddr().GetShort(), aRxInfo.mIp6Headers.GetIp6Header()))
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        SendDestinationUnreachable(aRxInfo.GetSrcAddr().GetShort(), aRxInfo.mIp6Headers, aRxInfo.mSrcPanId);
+#else
         SendDestinationUnreachable(aRxInfo.GetSrcAddr().GetShort(), aRxInfo.mIp6Headers);
+#endif
         error = kErrorNoRoute;
     }
 
@@ -554,6 +570,28 @@ exit:
     return isReachable;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+void MeshForwarder::SendDestinationUnreachable(uint16_t            aMeshSource,
+                                               const Ip6::Headers &aIp6Headers,
+                                               Mac::PanId          aOriginPanId)
+{
+    Ip6::MessageInfo messageInfo;
+
+    // Multi-PAN: a device on a pool PAN is told nothing. A packet for
+    // a device of a network that is not linked is dropped silently, so
+    // an error for a destination that does not exist would tell the
+    // sender which of the two it is.
+    VerifyOrExit(!IsFromPoolNetwork(aOriginPanId));
+
+    Get<Mle::Mle>().ComposeRloc(aMeshSource, messageInfo.GetPeerAddr());
+
+    IgnoreError(Get<Ip6::Icmp>().SendError(Ip6::Icmp6Header::kTypeDstUnreach, Ip6::Icmp6Header::kCodeDstUnreachNoRoute,
+                                           messageInfo, aIp6Headers, aOriginPanId));
+
+exit:
+    return;
+}
+#else
 void MeshForwarder::SendDestinationUnreachable(uint16_t aMeshSource, const Ip6::Headers &aIp6Headers)
 {
     Ip6::MessageInfo messageInfo;
@@ -563,6 +601,7 @@ void MeshForwarder::SendDestinationUnreachable(uint16_t aMeshSource, const Ip6::
     IgnoreError(Get<Ip6::Icmp>().SendError(Ip6::Icmp6Header::kTypeDstUnreach, Ip6::Icmp6Header::kCodeDstUnreachNoRoute,
                                            messageInfo, aIp6Headers));
 }
+#endif
 
 void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
 {

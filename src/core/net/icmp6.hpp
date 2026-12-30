@@ -169,6 +169,30 @@ public:
                     const MessageInfo &aMessageInfo,
                     const Headers     &aHeaders);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Sends an ICMPv6 error message for a message that came from a given network (Multi-PAN).
+     *
+     * The error message stays under the rules of the message that caused it: it can only go where a packet of
+     * that network may go.
+     *
+     * @param[in]  aType         The ICMPv6 message type.
+     * @param[in]  aCode         The ICMPv6 message code.
+     * @param[in]  aMessageInfo  A reference to the message info.
+     * @param[in]  aHeaders      The parsed headers from the error-causing IPv6 message.
+     * @param[in]  aOriginPanId  The PAN ID of the network the error-causing message came from (zero if it is a
+     *                           message of this device).
+     *
+     * @retval kErrorNone     Successfully enqueued the ICMPv6 error message.
+     * @retval kErrorNoBufs   Insufficient buffers available.
+     */
+    Error SendError(Icmp6Header::Type  aType,
+                    Icmp6Header::Code  aCode,
+                    const MessageInfo &aMessageInfo,
+                    const Headers     &aHeaders,
+                    uint16_t           aOriginPanId);
+#endif
+
     /**
      * Handles an ICMPv6 message.
      *

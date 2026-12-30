@@ -443,6 +443,9 @@ Error CoapBase::SendEmptyMessage(Type aType, const Msg &aRxMsg)
     VerifyOrExit((message = NewMessage()) != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = message->Init(aType, kCodeEmpty, aRxMsg.GetMessageId()));
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    message->SetOriginPanId(aRxMsg.mMessage.GetOriginPanId());
+#endif
     SuccessOrExit(error = Transmit(*message, aRxMsg.mMessageInfo));
 
 exit:
@@ -473,6 +476,9 @@ Error CoapBase::SendResponse(Message::Code aCode, const Msg &aRxMsg)
     }
 
     SuccessOrExit(error = message->WriteTokenFromMessage(aRxMsg.mMessage));
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    message->SetOriginPanId(aRxMsg.mMessage.GetOriginPanId());
+#endif
 
     SuccessOrExit(error = SendMessage(*message, aRxMsg.mMessageInfo));
 

@@ -186,6 +186,30 @@ public:
         return Resolve(aEid, aRloc16, /* aAllowAddressQuery */ true);
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Returns the RLOC16 for a given EID for a packet that came from a given network (Multi-PAN), and initiates an
+     * Address Query if the mapping is not known.
+     *
+     * The Address Query is sent as a message of that network: it reaches the network itself and the networks linked
+     * to it, like the packet it is sent for.
+     *
+     * @param[in]   aEid                A reference to the EID.
+     * @param[out]  aRloc16             The RLOC16 corresponding to @p aEid.
+     * @param[in]   aOriginPanId        The PAN ID of the network the packet came from (zero for a packet of this
+     *                                  device, whose queries go to every network).
+     *
+     * @retval kErrorNone           Successfully provided the RLOC16.
+     * @retval kErrorAddressQuery   Initiated an Address Query if allowed.
+     * @retval kErrorDrop           Earlier Address Query for the EID timed out. In retry timeout interval.
+     * @retval kErrorNoBufs         Insufficient buffer space available to send Address Query.
+     */
+    Error Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, Mac::PanId aOriginPanId)
+    {
+        return Resolve(aEid, aRloc16, /* aAllowAddressQuery */ true, aOriginPanId);
+    }
+#endif
+
     /**
      * Looks up the RLOC16 for a given EID in the address cache.
      *
@@ -282,6 +306,12 @@ private:
         bool IsInRampDown(void) const { return mInfo.mOther.mRampDown; }
         void SetRampDown(bool aRampDown) { mInfo.mOther.mRampDown = aRampDown; }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // The network of the packet an Address Query was sent for (zero for a packet of this device).
+        Mac::PanId GetQueryOriginPanId(void) const { return mInfo.mOther.mQueryOriginPanId; }
+        void       SetQueryOriginPanId(Mac::PanId aPanId) { mInfo.mOther.mQueryOriginPanId = aPanId; }
+#endif
+
         bool Matches(const Ip6::Address &aEid) const { return GetTarget() == aEid; }
 
     private:
@@ -310,6 +340,9 @@ private:
                 uint16_t mRetryDelay;
                 bool     mCanEvict;
                 bool     mRampDown;
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+                uint16_t mQueryOriginPanId;
+#endif
             } mOther;
 
         } mInfo;
@@ -342,7 +375,17 @@ private:
 
     CacheEntryPool &GetCacheEntryPool(void) { return mCacheEntryPool; }
 
-    Error       Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool aAllowAddressQuery);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    Error Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool aAllowAddressQuery, Mac::PanId aOriginPanId = 0);
+    Error SendAddressQuery(const Ip6::Address &aEid, Mac::PanId aOriginPanId);
+    void  SendAddressQueryResponse(const Ip6::Address             &aTarget,
+                                   const Ip6::InterfaceIdentifier &aMeshLocalIid,
+                                   const uint32_t                 *aLastTransactionTimeTlv,
+                                   const Ip6::Address             &aDestination,
+                                   Mac::PanId                      aOriginPanId);
+#else
+    Error Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool aAllowAddressQuery);
+#endif
     void        Remove(uint16_t aRloc16, bool aMatchRouterId);
     void        Remove(const Ip6::Address &aEid, Reason aReason);
     CacheEntry *FindCacheEntry(const Ip6::Address &aEid, CacheEntryList *&aList, CacheEntry *&aPrevEntry);

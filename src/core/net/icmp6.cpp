@@ -83,16 +83,36 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
     Headers headers;
 
     SuccessOrExit(error = headers.ParseFrom(aMessage));
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    error = SendError(aType, aCode, aMessageInfo, headers, aMessage.GetOriginPanId());
+#else
     error = SendError(aType, aCode, aMessageInfo, headers);
+#endif
 
 exit:
     return error;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 Error Icmp::SendError(Icmp6Header::Type  aType,
                       Icmp6Header::Code  aCode,
                       const MessageInfo &aMessageInfo,
                       const Headers     &aHeaders)
+{
+    return SendError(aType, aCode, aMessageInfo, aHeaders, /* aOriginPanId */ 0);
+}
+
+Error Icmp::SendError(Icmp6Header::Type  aType,
+                      Icmp6Header::Code  aCode,
+                      const MessageInfo &aMessageInfo,
+                      const Headers     &aHeaders,
+                      uint16_t           aOriginPanId)
+#else
+Error Icmp::SendError(Icmp6Header::Type  aType,
+                      Icmp6Header::Code  aCode,
+                      const MessageInfo &aMessageInfo,
+                      const Headers     &aHeaders)
+#endif
 {
     Error             error = kErrorNone;
     MessageInfo       messageInfoLocal;
@@ -108,6 +128,12 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
     messageInfoLocal = aMessageInfo;
 
     VerifyOrExit((message = Get<Ip6>().NewMessage(settings)) != nullptr, error = kErrorNoBufs);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // The error is caused by a message of the network `aOriginPanId`
+    // and goes to an address that the sender of that message wrote.
+    message->SetOriginPanId(aOriginPanId);
+#endif
 
     // Prepare the ICMPv6 error message. We only include the IPv6 header
     // of the original message causing the error.
@@ -200,6 +226,14 @@ Error Icmp::HandleEchoRequest(Message &aRequestMessage, const MessageInfo &aMess
         LogDebg("Failed to allocate a new message");
         ExitNow();
     }
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Multi-PAN: the reply carries the payload of the request and
+    // goes to the source address that the sender of the request wrote.
+    // It stays under the rules of the request: it can only go where a
+    // packet of the network the request came from may go.
+    replyMessage->SetOriginPanId(aRequestMessage.GetOriginPanId());
+#endif
 
     dataOffset = aRequestMessage.GetOffset() + Header::kDataFieldOffset;
 

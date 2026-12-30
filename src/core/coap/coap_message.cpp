@@ -135,6 +135,12 @@ Error Message::InitAsResponse(Type aType, Code aCode, const Message &aRequest)
     SuccessOrExit(error = Init(aType, aCode, aRequest.ReadMessageId()));
     error = WriteTokenFromMessage(aRequest);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // A response stays under the rules of the network its request
+    // came from.
+    SetOriginPanId(aRequest.GetOriginPanId());
+#endif
+
 exit:
     return error;
 }

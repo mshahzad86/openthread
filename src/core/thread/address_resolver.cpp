@@ -448,7 +448,11 @@ void AddressResolver::RestartAddressQueries(void)
 
     for (CacheEntry &entry : mQueryList)
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        IgnoreError(SendAddressQuery(entry.GetTarget(), entry.GetQueryOriginPanId()));
+#else
         IgnoreError(SendAddressQuery(entry.GetTarget()));
+#endif
 
         entry.SetTimeout(kAddressQueryTimeout);
         entry.SetRetryDelay(kAddressQueryInitialRetryDelay);
@@ -464,7 +468,14 @@ uint16_t AddressResolver::LookUp(const Ip6::Address &aEid)
     return rloc16;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+Error AddressResolver::Resolve(const Ip6::Address &aEid,
+                               uint16_t           &aRloc16,
+                               bool                aAllowAddressQuery,
+                               Mac::PanId          aOriginPanId)
+#else
 Error AddressResolver::Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool aAllowAddressQuery)
+#endif
 {
     Error           error = kErrorNone;
     CacheEntry     *entry;
@@ -547,6 +558,15 @@ Error AddressResolver::Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool
 
     if (list == &mQueryList)
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        // A query for this address is under way, sent for a packet of
+        // another network. It may not have reached the networks this
+        // packet can go to, so one more is sent for this packet.
+        if (entry->GetQueryOriginPanId() != aOriginPanId)
+        {
+            IgnoreError(SendAddressQuery(aEid, aOriginPanId));
+        }
+#endif
         ExitNow(error = kErrorAddressQuery);
     }
 
@@ -562,7 +582,12 @@ Error AddressResolver::Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool
 
     entry->SetTimeout(kAddressQueryTimeout);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    entry->SetQueryOriginPanId(aOriginPanId);
+    error = SendAddressQuery(aEid, aOriginPanId);
+#else
     error = SendAddressQuery(aEid);
+#endif
     VerifyOrExit(error == kErrorNone, mCacheEntryPool.Free(*entry));
 
     if (list == nullptr)
@@ -608,13 +633,29 @@ exit:
 
 #endif // OPENTHREAD_CONFIG_TMF_ALLOW_ADDRESS_RESOLUTION_USING_NET_DATA_SERVICES
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+Error AddressResolver::SendAddressQuery(const Ip6::Address &aEid) { return SendAddressQuery(aEid, 0); }
+
+Error AddressResolver::SendAddressQuery(const Ip6::Address &aEid, Mac::PanId aOriginPanId)
+#else
 Error AddressResolver::SendAddressQuery(const Ip6::Address &aEid)
+#endif
 {
     Error          error;
     Coap::Message *message;
 
     message = Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriAddressQuery);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Multi-PAN: a query sent to find the destination of a packet
+    // that came from a network is a message of that network. It is a
+    // multicast, so it reaches that network and the networks linked to
+    // it and no other, where it would tell devices which address a
+    // stranger is looking for. A query for a packet of this router
+    // (origin zero) goes to every network.
+    message->SetOriginPanId(aOriginPanId);
+#endif
 
     SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aEid));
 
@@ -872,8 +913,13 @@ template <> void AddressResolver::HandleTmf<kUriAddressQuery>(Coap::Msg &aMsg)
 
     if (Get<ThreadNetif>().HasUnicastAddress(target))
     {
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+        SendAddressQueryResponse(target, Get<Mle::Mle>().GetMeshLocalEid().GetIid(), nullptr,
+                                 aMsg.mMessageInfo.GetPeerAddr(), aMsg.mMessage.GetOriginPanId());
+#else
         SendAddressQueryResponse(target, Get<Mle::Mle>().GetMeshLocalEid().GetIid(), nullptr,
                                  aMsg.mMessageInfo.GetPeerAddr());
+#endif
         ExitNow();
     }
 
@@ -905,8 +951,13 @@ template <> void AddressResolver::HandleTmf<kUriAddressQuery>(Coap::Msg &aMsg)
             }
 #endif
             lastTransactionTime = Time::MsecToSec(TimerMilli::GetNow() - child.GetLastHeard());
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+            SendAddressQueryResponse(target, child.GetMeshLocalIid(), &lastTransactionTime,
+                                     aMsg.mMessageInfo.GetPeerAddr(), askerPanId);
+#else
             SendAddressQueryResponse(target, child.GetMeshLocalIid(), &lastTransactionTime,
                                      aMsg.mMessageInfo.GetPeerAddr());
+#endif
             ExitNow();
         }
     }
@@ -915,16 +966,39 @@ exit:
     return;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
 void AddressResolver::SendAddressQueryResponse(const Ip6::Address             &aTarget,
                                                const Ip6::InterfaceIdentifier &aMeshLocalIid,
                                                const uint32_t                 *aLastTransactionTime,
                                                const Ip6::Address             &aDestination)
+{
+    SendAddressQueryResponse(aTarget, aMeshLocalIid, aLastTransactionTime, aDestination, /* aOriginPanId */ 0);
+}
+
+void AddressResolver::SendAddressQueryResponse(const Ip6::Address             &aTarget,
+                                               const Ip6::InterfaceIdentifier &aMeshLocalIid,
+                                               const uint32_t                 *aLastTransactionTime,
+                                               const Ip6::Address             &aDestination,
+                                               Mac::PanId                      aOriginPanId)
+#else
+void AddressResolver::SendAddressQueryResponse(const Ip6::Address             &aTarget,
+                                               const Ip6::InterfaceIdentifier &aMeshLocalIid,
+                                               const uint32_t                 *aLastTransactionTime,
+                                               const Ip6::Address             &aDestination)
+#endif
 {
     Error          error;
     Coap::Message *message;
 
     message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressNotify);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // The answer goes to the source address that the asker wrote. It
+    // stays under the rules of the query: it can only go where a
+    // packet of the asker's network may go.
+    message->SetOriginPanId(aOriginPanId);
+#endif
 
     SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aTarget));
     SuccessOrExit(error = Tlv::Append<ThreadMeshLocalEidTlv>(*message, aMeshLocalIid));

@@ -456,7 +456,11 @@ private:
     bool IsDirectTxQueueOverMaxFrameThreshold(void) const;
     void ApplyDirectTxQueueLimit(Message &aMessage);
 #endif
-    void  SendDestinationUnreachable(uint16_t aMeshSource, const Ip6::Headers &aIp6Headers);
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    void SendDestinationUnreachable(uint16_t aMeshSource, const Ip6::Headers &aIp6Headers, Mac::PanId aOriginPanId);
+#else
+    void SendDestinationUnreachable(uint16_t aMeshSource, const Ip6::Headers &aIp6Headers);
+#endif
     Error UpdateIp6Route(Message &aMessage);
     Error UpdateIp6RouteFtd(const Ip6::Header &aIp6Header, Message &aMessage);
     Error UpdateMeshRoute(Message &aMessage);

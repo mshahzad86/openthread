@@ -126,6 +126,13 @@ Error PanLinkTable::AddLink(Mac::PanId aPanIdA, Mac::PanId aPanIdB)
     LogNote("Multi-PAN: link added between PAN 0x%04x and PAN 0x%04x", aPanIdA, aPanIdB);
     Save();
 
+    // An Address Query sent for a packet goes only where that packet
+    // may go, and after a query with no answer the router waits
+    // before it asks again (15 s, up to 2 min after more failures).
+    // The new link can make such an address reachable, so the address
+    // cache starts afresh and the next packet is asked for at once.
+    Get<AddressResolver>().Clear();
+
 exit:
     return error;
 }
