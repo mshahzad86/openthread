@@ -183,6 +183,14 @@ Address::InfoString Address::ToString(void) const
     return string;
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+bool PanIds::AreOfSenderOn(PanId aSenderPanId) const
+{
+    return (!mIsSourcePresent || (mSource == aSenderPanId)) &&
+           (!mIsDestinationPresent || (mDestination == aSenderPanId) || (mDestination == kPanIdBroadcast));
+}
+#endif
+
 void PanIds::SetSource(PanId aPanId)
 {
     mSource          = aPanId;

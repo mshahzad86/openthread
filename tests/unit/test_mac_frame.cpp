@@ -945,6 +945,85 @@ void TestMacFrameValidation(void)
     SuccessOrQuit(frameInfo.ParseFrom(frame, Mac::Frame::kParseFully));
 }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+void TestMacPanIdsOfSender(void)
+{
+    // Multi-PAN: the PAN IDs written in a received frame must be those
+    // of the network its sender is on (`Mac::PanIds::AreOfSenderOn()`).
+
+    static constexpr Mac::PanId kOwnPan   = 0x1d2c; // The router's own PAN.
+    static constexpr Mac::PanId kPoolPan  = 0x1001; // The PAN the sender is on.
+    static constexpr Mac::PanId kOtherPan = 0x1002; // Another pool PAN.
+
+    Mac::PanIds panIds;
+
+    // No PAN ID in the header.
+    VerifyOrQuit(panIds.AreOfSenderOn(kPoolPan));
+
+    // Destination PAN ID only (PAN ID compression), the usual data frame of a child.
+    panIds.Clear();
+    panIds.SetDestination(kPoolPan);
+    VerifyOrQuit(panIds.AreOfSenderOn(kPoolPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOtherPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOwnPan));
+
+    // A child on a pool PAN that writes the router's own PAN ID or another pool PAN ID.
+    panIds.Clear();
+    panIds.SetDestination(kOwnPan);
+    VerifyOrQuit(!panIds.AreOfSenderOn(kPoolPan));
+    panIds.Clear();
+    panIds.SetDestination(kOtherPan);
+    VerifyOrQuit(!panIds.AreOfSenderOn(kPoolPan));
+
+    // Both PAN IDs present.
+    panIds.Clear();
+    panIds.SetBothSourceDestination(kPoolPan);
+    VerifyOrQuit(panIds.AreOfSenderOn(kPoolPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOtherPan));
+
+    panIds.Clear();
+    panIds.SetSource(kPoolPan);
+    panIds.SetDestination(kOtherPan);
+    VerifyOrQuit(!panIds.AreOfSenderOn(kPoolPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOtherPan));
+
+    panIds.Clear();
+    panIds.SetSource(kOtherPan);
+    panIds.SetDestination(kPoolPan);
+    VerifyOrQuit(!panIds.AreOfSenderOn(kPoolPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOtherPan));
+
+    // The broadcast PAN ID is allowed as destination, not as source.
+    panIds.Clear();
+    panIds.SetSource(kPoolPan);
+    panIds.SetDestination(Mac::kPanIdBroadcast);
+    VerifyOrQuit(panIds.AreOfSenderOn(kPoolPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOtherPan));
+
+    panIds.Clear();
+    panIds.SetDestination(Mac::kPanIdBroadcast);
+    VerifyOrQuit(panIds.AreOfSenderOn(kPoolPan));
+
+    panIds.Clear();
+    panIds.SetSource(Mac::kPanIdBroadcast);
+    panIds.SetDestination(kPoolPan);
+    VerifyOrQuit(!panIds.AreOfSenderOn(kPoolPan));
+
+    // Source PAN ID only.
+    panIds.Clear();
+    panIds.SetSource(kPoolPan);
+    VerifyOrQuit(panIds.AreOfSenderOn(kPoolPan));
+    VerifyOrQuit(!panIds.AreOfSenderOn(kOwnPan));
+
+    // A device on the main network.
+    panIds.Clear();
+    panIds.SetDestination(kOwnPan);
+    VerifyOrQuit(panIds.AreOfSenderOn(kOwnPan));
+
+    printf("TestMacPanIdsOfSender passed\n");
+}
+#endif // OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+
 } // namespace ot
 
 int main(void)
@@ -956,6 +1035,9 @@ int main(void)
     ot::TestMacFrameApi();
     ot::TestMacFrameAckGeneration();
     ot::TestMacFrameValidation();
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    ot::TestMacPanIdsOfSender();
+#endif
     printf("All tests passed\n");
     return 0;
 }

@@ -509,6 +509,21 @@ public:
      */
     void SetBothSourceDestination(PanId aPanId);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    /**
+     * Indicates whether the PAN IDs written in a frame are those of a sender on a given PAN (Multi-PAN).
+     *
+     * A device on a PAN writes that PAN ID in its frames: as the source PAN ID if there is one, and as the
+     * destination PAN ID, which may also be the broadcast PAN ID.
+     *
+     * @param[in] aSenderPanId  The PAN ID of the network the sender is on.
+     *
+     * @retval TRUE   Every PAN ID present fits a sender on @p aSenderPanId.
+     * @retval FALSE  A PAN ID present is the one of another PAN.
+     */
+    bool AreOfSenderOn(PanId aSenderPanId) const;
+#endif
+
 private:
     PanId mSource;
     PanId mDestination;

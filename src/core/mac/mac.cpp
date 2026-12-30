@@ -2108,6 +2108,27 @@ void Mac::HandleReceivedFrame(RxFrame *aFrame, Error aError)
         ExitNow();
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // Multi-PAN: the frame was checked with the key of the PAN its
+    // sender is on (`DeterminePeerPanId()`), so the sender is a device
+    // of that network. The PAN IDs in the header are not covered by
+    // that choice: a device could write the PAN ID of another network
+    // there. Code that looks at the PAN ID of a received message must
+    // not be misled, so a frame whose header names another PAN than
+    // its sender's is dropped.
+    if (frameInfo.mIsSecurityEnabled && (frameInfo.mKeyIdMode == Frame::kKeyIdMode1) && (neighbor != nullptr))
+    {
+        PanId senderPanId = mPanId;
+
+        if (Get<ChildTable>().Contains(*neighbor))
+        {
+            senderPanId = static_cast<const Child *>(neighbor)->GetPanIdOr(mPanId);
+        }
+
+        VerifyOrExit(frameInfo.mPanIds.AreOfSenderOn(senderPanId), error = kErrorSecurity);
+    }
+#endif
+
 #if OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
     ProcessCsl(frameInfo, srcAddr);
 #endif
