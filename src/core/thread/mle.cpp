@@ -1703,6 +1703,10 @@ void Mle::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageIn
     }
 #endif
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    SuccessOrExit(error = CheckRxPan(command, aMessage.GetPanId(), neighbor));
+#endif
+
 #if OPENTHREAD_FTD
     if (neighbor == nullptr)
     {

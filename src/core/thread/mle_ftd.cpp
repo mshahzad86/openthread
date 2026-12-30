@@ -1576,6 +1576,28 @@ void Mle::HandleParentRequest(RxInfo &aRxInfo)
 
     child = mChildTable.FindChild(info.mChildExtAddress, Child::kInStateAnyExceptInvalid);
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
+    // Multi-PAN: this Parent Request was checked with the key of the
+    // PAN it came on, so its sender is a device of that network. If
+    // the child entry with this extended address belongs to another
+    // network, the entry is not this sender's: an extended address is
+    // only a number a device gives itself. The sender gets a new
+    // entry, and nothing of the old one (its addresses, its queued
+    // messages, its frame counters) passes to it. The old entry is
+    // removed, because the tables are keyed by extended address; a
+    // device that really is on the old PAN attaches again.
+    //
+    // A device that moved to another network on purpose (new group,
+    // commissioned again) is the usual case of this.
+    if ((child != nullptr) && (child->GetPanId() != 0) && (child->GetPanId() != aRxInfo.mMessage.GetPanId()))
+    {
+        LogNote("Multi-PAN: Parent Request on PAN 0x%04x from %s, a child on PAN 0x%04x: old entry removed",
+                aRxInfo.mMessage.GetPanId(), info.mChildExtAddress.ToString().AsCString(), child->GetPanId());
+        RemoveNeighbor(*child);
+        child = nullptr;
+    }
+#endif
+
     if (child == nullptr)
     {
         VerifyOrExit((child = mChildTable.GetNewChild()) != nullptr, error = kErrorNoBufs);
@@ -3103,6 +3125,42 @@ exit:
                 panId);
     }
 
+    return error;
+}
+
+Error Mle::CheckRxPan(uint8_t aCommand, Mac::PanId aRxPanId, const Neighbor *aNeighbor) const
+{
+    // Multi-PAN: checks a received MLE message against the network
+    // its sender is on. The message was authenticated with the MLE key
+    // of `aRxPanId`, so its sender is a device of that network,
+    // whatever extended address it gives itself.
+    //
+    // If that extended address is the one of a neighbor on another
+    // network, the message is not from that neighbor, and nothing in
+    // the neighbor's entry may change because of it (its frame
+    // counter, its mode, its timeout, its registered addresses). It is
+    // dropped. The one exception is a Parent Request: a device can
+    // appear on another network with the extended address of an
+    // existing child, and `HandleParentRequest()` gives it an entry of
+    // its own.
+
+    Error      error    = kErrorNone;
+    Mac::PanId ownPanId = Get<Mac::Mac>().GetPanId();
+    Mac::PanId neighborPanId;
+
+    VerifyOrExit((aNeighbor != nullptr) && (aCommand != kCommandParentRequest));
+
+    neighborPanId =
+        mChildTable.Contains(*aNeighbor) ? static_cast<const Child *>(aNeighbor)->GetPanIdOr(ownPanId) : ownPanId;
+
+    if (neighborPanId != aRxPanId)
+    {
+        LogWarn("Multi-PAN: MLE message on PAN 0x%04x in the name of %s on PAN 0x%04x dropped", aRxPanId,
+                aNeighbor->GetExtAddress().ToString().AsCString(), neighborPanId);
+        error = kErrorSecurity;
+    }
+
+exit:
     return error;
 }
 

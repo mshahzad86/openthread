@@ -2424,6 +2424,7 @@ private:
     Error    SendChildIdResponse(Child &aChild);
 #if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE
     Error ValidateChildPan(const Child &aChild) const;
+    Error CheckRxPan(uint8_t aCommand, Mac::PanId aRxPanId, const Neighbor *aNeighbor) const;
     Error AppendDatasetTlvForPeer(TxMessage             &aMessage,
                                   MeshCoP::Dataset::Type aType,
                                   Mac::PanId             aPeerPanId,
