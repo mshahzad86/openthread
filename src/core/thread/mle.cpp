@@ -6079,6 +6079,16 @@ void Mle::AnnounceHandler::HandleAnnounce(RxInfo &aRxInfo)
         action = kSignalAnnounceSender;
     }
 
+#if OPENTHREAD_CONFIG_MULTI_PAN_ENABLE && OPENTHREAD_FTD
+    // Multi-PAN: an Announce of a device on a pool PAN is answered, so
+    // that a device that lost the channel finds it again, but it
+    // never makes this router move to another channel or PAN.
+    if ((action == kAnnounceAttachAfterDelay) && (aRxInfo.mMessage.GetPanId() != Get<Mac::Mac>().GetPanId()))
+    {
+        action = kIgnore;
+    }
+#endif
+
     switch (action)
     {
     case kIgnore:

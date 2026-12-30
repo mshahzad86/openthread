@@ -3148,6 +3148,40 @@ Error Mle::CheckRxPan(uint8_t aCommand, Mac::PanId aRxPanId, const Neighbor *aNe
     Mac::PanId ownPanId = Get<Mac::Mac>().GetPanId();
     Mac::PanId neighborPanId;
 
+    // A device on a pool PAN is a child of this router. It may send
+    // what a child sends to its parent, and an Announce, which a
+    // device that lost the channel uses to find it again. It may not
+    // act as a router: an Advertisement, a Link Request or Accept, a
+    // Data Response, a Parent Response or a Child ID Response from a
+    // pool network is dropped. Stock Thread takes these from any
+    // holder of the network key; here the key of one pool PAN would
+    // be enough to make the router of all networks leave its
+    // partition or change its routes.
+    if (aRxPanId != ownPanId)
+    {
+        switch (aCommand)
+        {
+        case kCommandParentRequest:
+        case kCommandChildIdRequest:
+        case kCommandChildUpdateRequest:
+        case kCommandChildUpdateResponse:
+        case kCommandDataRequest:
+        case kCommandAnnounce:
+#if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
+        case kCommandLinkMetricsManagementRequest:
+        case kCommandLinkProbe:
+#endif
+            break;
+
+        default:
+            // Not a warning: a stock child that is a full Thread
+            // device sends an Advertisement every half minute.
+            LogInfo("Multi-PAN: MLE command %u from pool PAN 0x%04x dropped, not a message of a child", aCommand,
+                    aRxPanId);
+            ExitNow(error = kErrorSecurity);
+        }
+    }
+
     VerifyOrExit((aNeighbor != nullptr) && (aCommand != kCommandParentRequest));
 
     neighborPanId =
